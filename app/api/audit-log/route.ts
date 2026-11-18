@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     const action = searchParams.get("action");
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       module: module || undefined,
       action: action || undefined,
     };

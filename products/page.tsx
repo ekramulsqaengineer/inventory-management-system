@@ -144,6 +144,7 @@ export default function ProductsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              const target: any = e.currentTarget;
               setSearch({
                 ...search,
                 query: target.query.value || "",

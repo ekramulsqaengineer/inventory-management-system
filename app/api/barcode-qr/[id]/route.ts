@@ -3,9 +3,10 @@ import { BarcodeQRFormSchema } from "@/lib/validations";
 import { barcodeQrService } from "@/services/database.service";
 import { jsonError } from "@/lib/api-helpers";
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const item = await barcodeQrService.getById(params.id);
+    const item = await barcodeQrService.getById(id);
     if (!item) {
       return NextResponse.json(
         { error: "Barcode/QR item not found" },
@@ -22,7 +23,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
     const body = await request.json();
     
@@ -34,7 +36,7 @@ export async function PUT(request: Request, { params }: { params: { id: string }
       );
     }
 
-    const item = await barcodeQrService.update(params.id, result.data);
+    const item = await barcodeQrService.update(id, result.data);
     
     return NextResponse.json({
       success: true,
@@ -46,9 +48,10 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const result = await barcodeQrService.delete(params.id);
+    const result = await barcodeQrService.delete(id);
     if (!result) {
       return NextResponse.json(
         { error: "Barcode/QR item not found" },

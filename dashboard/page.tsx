@@ -27,8 +27,8 @@ import {
   CreditCard,
 } from "lucide-react";
 
-import { KPICard, ChartCard, SidebarMenuItem } from "../../components/dashboard/KPIComponents";
-import { KPIData } from "../../lib/types";
+import { KPICard, ChartCard, SidebarMenuItem } from "../components/dashboard/KPIComponents";
+import { KPIData } from "../lib/types";
 
 interface SidebarMenuItemProps {
   href: string;
@@ -418,7 +418,7 @@ export default function DashboardPage() {
                           <td>{activity.warehouse}</td>
                           <td>{activity.time}</td>
                           <td>
-                            <Badge variant={activity.status}>
+                            <Badge variant={activity.status as "success" | "warning" | "info"}>
                               {activity.status.charAt(0).toUpperCase() + activity.status.slice(1)}
                             </Badge>
                           </td>

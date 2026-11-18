@@ -3,9 +3,10 @@ import { PaymentFormSchema } from "@/lib/validations";
 import { paymentService } from "@/services/database.service";
 import { jsonError } from "@/lib/api-helpers";
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const payment = await paymentService.getById(params.id);
+    const payment = await paymentService.getById(id);
     if (!payment) {
       return NextResponse.json(
         { error: "Payment not found" },
@@ -22,7 +23,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
     const body = await request.json();
     
@@ -34,7 +36,7 @@ export async function PUT(request: Request, { params }: { params: { id: string }
       );
     }
 
-    const payment = await paymentService.update(params.id, result.data);
+    const payment = await paymentService.update(id, result.data);
     
     return NextResponse.json({
       success: true,
@@ -46,9 +48,10 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const result = await paymentService.delete(params.id);
+    const result = await paymentService.delete(id);
     if (!result) {
       return NextResponse.json(
         { error: "Payment not found" },

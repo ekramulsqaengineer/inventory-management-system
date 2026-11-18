@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     const type = searchParams.get("type"); // "barcode" or "qr"
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       productId: productId || undefined,
       type: type || undefined,
     };

@@ -35,7 +35,7 @@ export async function PUT(request: Request) {
     const result = UserProfileSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error.errors.map(e => e.message).join(", ") },
+        { error: result.error.issues.map(e => e.message).join(", ") },
         { status: 400 }
       );
     }

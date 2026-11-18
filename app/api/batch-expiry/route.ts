@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     const status = searchParams.get("status"); // "active", "expired", "alert"
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       productId: productId || undefined,
       warehouseId: warehouseId || undefined,
       status: status || undefined,

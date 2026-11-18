@@ -2891,6 +2891,41 @@ export const paymentService = {
     };
   },
 
+  async create(data: PaymentFormValues): Promise<Payment> {
+    try {
+      if (!data.supplierId) {
+        throw new DatabaseError(
+          'Customer payments are not supported yet: the "PaymentHistory" table has no customer_id column. Provide supplierId, or ask your DBA to add customer_id to PaymentHistory.'
+        );
+      }
+      const result = await pool.query(
+        `INSERT INTO "PaymentHistory" (supplier_id, amount, date, type, reference_number, notes)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          data.supplierId,
+          data.amount,
+          data.date,
+          data.type,
+          data.referenceNumber ?? null,
+          data.notes ?? null,
+        ]
+      );
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        supplierId: row.supplier_id,
+        amount: row.amount,
+        date: row.date,
+        type: row.type,
+        referenceNumber: row.reference_number,
+        notes: row.notes,
+        createdAt: row.created_at,
+      };
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
+  },
+
   async update(id: string, data: Partial<PaymentFormValues>): Promise<Payment | null> {
     const updates: string[] = [];
     const params: any[] = [];
@@ -3517,6 +3552,414 @@ export const reportService = {
   },
 };
 
+// ============ BATCH EXPIRY SERVICE (ProductBatch) ============
+
+export const batchExpiryService = {
+  async getAll(filters?: {
+    search?: string | null;
+    productId?: string | null;
+    warehouseId?: string | null;
+    status?: string | null;
+  }): Promise<any[]> {
+    const params: any[] = [];
+    let paramCount = 0;
+    const conditions: string[] = ['pb.is_active = true'];
+
+    if (filters?.productId) {
+      paramCount++;
+      conditions.push(`pb.product_id = ${paramCount}`);
+      params.push(filters.productId);
+    }
+    if (filters?.search) {
+      paramCount++;
+      conditions.push(`(pb.batch_number ILIKE ${paramCount} OR p.name ILIKE ${paramCount} OR p.sku ILIKE ${paramCount})`);
+      params.push(`%${filters.search}%`);
+    }
+    if (filters?.status === 'active') {
+      conditions.push('pb.expiry_date > NOW()');
+    } else if (filters?.status === 'expired') {
+      conditions.push('pb.expiry_date <= NOW()');
+    } else if (filters?.status === 'alert') {
+      conditions.push("pb.expiry_date BETWEEN NOW() AND NOW() + INTERVAL '30 days'");
+    }
+
+    const where = `WHERE ${conditions.join(' AND ')}`;
+    const result = await pool.query(
+      `SELECT pb.id, pb.product_id, pb.batch_number, pb.expiry_date, pb.manufacturing_date,
+              pb.quantity, pb.current_stock, pb.min_stock_level, pb.max_stock_level, pb.is_active,
+              p.name AS product_name, p.sku AS product_sku
+       FROM "ProductBatch" pb
+       JOIN "Product" p ON p.id = pb.product_id
+       ${where}
+       ORDER BY pb.expiry_date ASC NULLS LAST`,
+      params
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      productId: row.product_id,
+      productName: row.product_name,
+      productSku: row.product_sku,
+      batchNumber: row.batch_number,
+      expiryDate: row.expiry_date,
+      manufacturingDate: row.manufacturing_date,
+      quantity: row.quantity,
+      currentStock: row.current_stock,
+      minStockLevel: row.min_stock_level,
+      maxStockLevel: row.max_stock_level,
+      isActive: row.is_active,
+    }));
+  },
+
+  async getById(id: string): Promise<any | null> {
+    const result = await pool.query(
+      `SELECT pb.id, pb.product_id, pb.batch_number, pb.expiry_date, pb.manufacturing_date,
+              pb.quantity, pb.current_stock, pb.min_stock_level, pb.max_stock_level, pb.is_active,
+              p.name AS product_name, p.sku AS product_sku
+       FROM "ProductBatch" pb
+       JOIN "Product" p ON p.id = pb.product_id
+       WHERE pb.id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    return {
+      id: row.id,
+      productId: row.product_id,
+      productName: row.product_name,
+      productSku: row.product_sku,
+      batchNumber: row.batch_number,
+      expiryDate: row.expiry_date,
+      manufacturingDate: row.manufacturing_date,
+      quantity: row.quantity,
+      currentStock: row.current_stock,
+      minStockLevel: row.min_stock_level,
+      maxStockLevel: row.max_stock_level,
+      isActive: row.is_active,
+    };
+  },
+
+  async create(data: import('../lib/validations').BatchExpiryFormValues): Promise<any> {
+    try {
+      const result = await pool.query(
+        `INSERT INTO "ProductBatch" (product_id, batch_number, expiry_date, manufacturing_date,
+                                     quantity, current_stock, min_stock_level, max_stock_level, is_active)
+         VALUES ($1, $2, $3, $4, $5, $5, $6, $7, true) RETURNING *`,
+        [
+          data.productId,
+          data.batchNumber,
+          data.expiryDate,
+          null, // manufacturingDate not in form
+          data.quantity,
+          0,
+          null,
+        ]
+      );
+      return {
+        id: result.rows[0].id,
+        productId: result.rows[0].product_id,
+        batchNumber: result.rows[0].batch_number,
+        expiryDate: result.rows[0].expiry_date,
+        quantity: result.rows[0].quantity,
+        currentStock: result.rows[0].current_stock,
+        isActive: result.rows[0].is_active,
+      };
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
+  },
+
+  async update(id: string, data: Partial<import('../lib/validations').BatchExpiryFormValues>): Promise<any | null> {
+    try {
+      // Only safe metadata fields are updatable — quantity changes require stock transactions
+      const result = await pool.query(
+        `UPDATE "ProductBatch"
+         SET batch_number = COALESCE($1, batch_number),
+             expiry_date  = COALESCE($2, expiry_date),
+             is_active    = COALESCE($3, is_active)
+         WHERE id = $4
+         RETURNING *`,
+        [data.batchNumber ?? null, data.expiryDate ?? null, (data as any).isActive ?? null, id]
+      );
+      if (result.rows.length === 0) return null;
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        productId: row.product_id,
+        batchNumber: row.batch_number,
+        expiryDate: row.expiry_date,
+        quantity: row.quantity,
+        currentStock: row.current_stock,
+        isActive: row.is_active,
+      };
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
+  },
+
+  async delete(id: string): Promise<boolean> {
+    const result = await pool.query(
+      'UPDATE "ProductBatch" SET is_active = false WHERE id = $1',
+      [id]
+    );
+    return (result.rowCount ?? 0) > 0;
+  },
+};
+
+// ============ GLOBAL SEARCH SERVICE ============
+
+export const globalSearchService = {
+  async search(query: string): Promise<Record<string, any[]>> {
+    const q = `%${query}%`;
+    const [products, categories, brands, suppliers, customers] = await Promise.all([
+      pool.query(
+        `SELECT id, sku, name, selling_price, is_active FROM "Product"
+         WHERE is_active = true AND (name ILIKE $1 OR sku ILIKE $1 OR barcode ILIKE $1)
+         ORDER BY name LIMIT 10`,
+        [q]
+      ),
+      pool.query(`SELECT id, name, is_active FROM "Category" WHERE is_active = true AND name ILIKE $1 ORDER BY name LIMIT 5`, [q]),
+      pool.query(`SELECT id, name, is_active FROM "Brand" WHERE is_active = true AND name ILIKE $1 ORDER BY name LIMIT 5`, [q]),
+      pool.query(`SELECT id, name, company_name, contact_person, is_active FROM "Supplier" WHERE is_active = true AND (name ILIKE $1 OR company_name ILIKE $1 OR contact_person ILIKE $1) ORDER BY name LIMIT 5`, [q]),
+      pool.query(`SELECT id, name, contact_person, is_active FROM "Customer" WHERE is_active = true AND (name ILIKE $1 OR contact_person ILIKE $1) ORDER BY name LIMIT 5`, [q]),
+    ]);
+
+    return {
+      products: products.rows,
+      categories: categories.rows,
+      brands: brands.rows,
+      suppliers: suppliers.rows,
+      customers: customers.rows,
+    };
+  },
+};
+
+// ============ BARCODE/QR SERVICE (read-only from Product) ============
+
+export const barcodeQrService = {
+  async getAll(filters?: {
+    search?: string | null;
+    productId?: string | null;
+    type?: string | null;
+  }): Promise<any[]> {
+    const params: any[] = [];
+    let paramCount = 0;
+    const conditions: string[] = [];
+
+    if (filters?.productId) {
+      paramCount++;
+      conditions.push(`id = ${paramCount}`);
+      params.push(filters.productId);
+    }
+    if (filters?.search) {
+      paramCount++;
+      conditions.push(`(name ILIKE ${paramCount} OR sku ILIKE ${paramCount} OR barcode ILIKE ${paramCount} OR qr_code ILIKE ${paramCount})`);
+      params.push(`%${filters.search}%`);
+    }
+    if (filters?.type === 'barcode') {
+      conditions.push('barcode IS NOT NULL');
+    } else if (filters?.type === 'qr') {
+      conditions.push('qr_code IS NOT NULL');
+    } else {
+      conditions.push('(barcode IS NOT NULL OR qr_code IS NOT NULL)');
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const result = await pool.query(
+      `SELECT id, sku, name, barcode, qr_code, is_active FROM "Product" ${where} ORDER BY name LIMIT 100`,
+      params
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      productId: row.id,
+      productName: row.name,
+      productSku: row.sku,
+      type: row.barcode ? 'barcode' : 'qr',
+      value: row.barcode || row.qr_code || '',
+      isActive: row.is_active,
+    }));
+  },
+
+  async getById(id: string): Promise<any | null> {
+    const result = await pool.query(
+      `SELECT id, sku, name, barcode, qr_code, is_active FROM "Product" WHERE id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    return {
+      id: row.id,
+      productId: row.id,
+      productName: row.name,
+      productSku: row.sku,
+      type: row.barcode ? 'barcode' : 'qr',
+      value: row.barcode || row.qr_code || '',
+      isActive: row.is_active,
+    };
+  },
+
+  async create(data: import('../lib/validations').BarcodeQRFormValues): Promise<any> {
+    throw new DatabaseError(
+      'Barcode/QR module requires a dedicated BarcodeQR table. Product barcode/qr_code columns are read-only via this endpoint. Please ask your DBA to provision the BarcodeQR table.'
+    );
+  },
+
+  async update(id: string, data: Partial<import('../lib/validations').BarcodeQRFormValues>): Promise<any | null> {
+    throw new DatabaseError(
+      'Barcode/QR module requires a dedicated BarcodeQR table. Product barcode/qr_code columns are read-only via this endpoint. Please ask your DBA to provision the BarcodeQR table.'
+    );
+  },
+
+  async delete(id: string): Promise<boolean> {
+    throw new DatabaseError(
+      'Barcode/QR module requires a dedicated BarcodeQR table. Product barcode/qr_code columns are read-only via this endpoint. Please ask your DBA to provision the BarcodeQR table.'
+    );
+  },
+};
+
+// ============ DELIVERY ORDER SERVICE (stub — requires schema) ============
+export const deliveryService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'Delivery module is not available. It requires DeliveryOrder and SalesOrder tables which do not exist in this database.'
+    );
+  },
+  async getById(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Delivery module is not available. It requires DeliveryOrder and SalesOrder tables which do not exist in this database.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Delivery module is not available. It requires DeliveryOrder and SalesOrder tables which do not exist in this database.'
+    );
+  },
+  async update(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Delivery module is not available. It requires DeliveryOrder and SalesOrder tables which do not exist in this database.'
+    );
+  },
+  async delete(..._args: any[]): Promise<boolean> {
+    throw new DatabaseError(
+      'Delivery module is not available. It requires DeliveryOrder and SalesOrder tables which do not exist in this database.'
+    );
+  },
+};
+
+// ============ NOTIFICATION SERVICE (stub — requires schema) ============
+export const notificationService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'Notification module is not available. It requires a Notification table which does not exist in this database.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Notification module is not available. It requires a Notification table which does not exist in this database.'
+    );
+  },
+};
+
+// ============ PURCHASE RETURN SERVICE (stub — requires schema) ============
+export const purchaseReturnService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'Purchase Return module is not available. It requires a PurchaseReturn table which does not exist in this database.'
+    );
+  },
+  async getById(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Purchase Return module is not available. It requires a PurchaseReturn table which does not exist in this database.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Purchase Return module is not available. It requires a PurchaseReturn table which does not exist in this database.'
+    );
+  },
+  async update(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Purchase Return module is not available. It requires a PurchaseReturn table which does not exist in this database.'
+    );
+  },
+  async delete(..._args: any[]): Promise<boolean> {
+    throw new DatabaseError(
+      'Purchase Return module is not available. It requires a PurchaseReturn table which does not exist in this database.'
+    );
+  },
+};
+
+// ============ SALES ORDER SERVICE (stub — requires schema) ============
+export const salesOrderService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+    );
+  },
+  async getById(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+    );
+  },
+  async update(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+    );
+  },
+  async delete(..._args: any[]): Promise<boolean> {
+    throw new DatabaseError(
+      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+    );
+  },
+};
+
+// ============ SALES RETURN SERVICE (stub — requires schema) ============
+export const salesReturnService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'Sales Return module is not available. It requires a SalesReturn table which does not exist in this database.'
+    );
+  },
+  async getById(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales Return module is not available. It requires a SalesReturn table which does not exist in this database.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales Return module is not available. It requires a SalesReturn table which does not exist in this database.'
+    );
+  },
+  async update(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'Sales Return module is not available. It requires a SalesReturn table which does not exist in this database.'
+    );
+  },
+  async delete(..._args: any[]): Promise<boolean> {
+    throw new DatabaseError(
+      'Sales Return module is not available. It requires a SalesReturn table which does not exist in this database.'
+    );
+  },
+};
+
+// ============ SYSTEM SETTINGS SERVICE (stub — requires schema) ============
+export const systemSettingsService = {
+  async getAll(..._args: any[]): Promise<any[]> {
+    throw new DatabaseError(
+      'System Settings module is not available. It requires a SystemSettings (key-value) table which does not exist in this database. Use GET/PUT /api/settings for Company Settings instead.'
+    );
+  },
+  async create(..._args: any[]): Promise<any> {
+    throw new DatabaseError(
+      'System Settings module is not available. It requires a SystemSettings (key-value) table which does not exist in this database. Use GET/PUT /api/settings for Company Settings instead.'
+    );
+  },
+};
+
 // Export all services
 export default {
   authService,
@@ -3536,4 +3979,13 @@ export default {
   userService,
   roleService,
   reportService,
+  batchExpiryService,
+  globalSearchService,
+  barcodeQrService,
+  deliveryService,
+  notificationService,
+  purchaseReturnService,
+  salesOrderService,
+  salesReturnService,
+  systemSettingsService,
 };

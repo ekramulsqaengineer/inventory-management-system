@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     const status = searchParams.get("status");
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       supplierId: supplierId || undefined,
       status: status || undefined,
     };

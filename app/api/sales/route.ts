@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     const dateTo = searchParams.get("dateTo");
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       customerId: customerId || undefined,
       status: status || undefined,
       dateFrom: dateFrom ? new Date(dateFrom) : undefined,

@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     const isActive = searchParams.get("isActive");
 
     const filters = {
-      search: query,
+      search: query ?? undefined,
       categoryId: categoryId ? categoryId : undefined,
       brandId: brandId ? brandId : undefined,
       unitId: unitId ? unitId : undefined,
@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     const validationResult = ProductSearchSchema.safeParse(filters);
     if (!validationResult.success) {
       return NextResponse.json(
-        { error: validationResult.error.errors.map(e => e.message).join(", ") },
+        { error: validationResult.error.issues.map(e => e.message).join(", ") },
         { status: 400 }
       );
     }
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     const result = ProductFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error.errors.map(e => e.message).join(", ") },
+        { error: result.error.issues.map(e => e.message).join(", ") },
         { status: 400 }
       );
     }

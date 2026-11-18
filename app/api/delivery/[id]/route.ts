@@ -3,9 +3,10 @@ import { DeliveryOrderFormSchema } from "@/lib/validations";
 import { deliveryService } from "@/services/database.service";
 import { jsonError } from "@/lib/api-helpers";
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const deliveryOrder = await deliveryService.getById(params.id);
+    const deliveryOrder = await deliveryService.getById(id);
     if (!deliveryOrder) {
       return NextResponse.json(
         { error: "Delivery Order not found" },
@@ -22,7 +23,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
     const body = await request.json();
     
@@ -34,7 +36,7 @@ export async function PUT(request: Request, { params }: { params: { id: string }
       );
     }
 
-    const deliveryOrder = await deliveryService.update(params.id, result.data, body.items || []);
+    const deliveryOrder = await deliveryService.update(id, result.data, body.items || []);
     
     return NextResponse.json({
       success: true,
@@ -46,9 +48,10 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
   try {
-    const result = await deliveryService.delete(params.id);
+    const result = await deliveryService.delete(id);
     if (!result) {
       return NextResponse.json(
         { error: "Delivery Order not found" },

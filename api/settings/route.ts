@@ -6,7 +6,7 @@ export async function GET(request: Request) {
   try {
     const settings = await reportService.getKPIs();
     // In a real app, would fetch actual company settings from DB
-    const defaultSettings: CompanySettingsFormValues = {
+    const defaultSettings = {
       companyName: "Inventory Management System",
       taxRate: 0,
       currency: "USD",
@@ -33,7 +33,7 @@ export async function PUT(request: Request) {
     const result = CompanySettingsSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error.errors.map(e => e.message).join(", ") },
+        { error: result.error.issues.map(e => e.message).join(", ") },
         { status: 400 }
       );
     }
