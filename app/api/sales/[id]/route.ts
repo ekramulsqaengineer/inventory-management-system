@@ -1,0 +1,66 @@
+import { NextResponse } from "next/server";
+import { SalesOrderFormSchema } from "@/lib/validations";
+import { salesOrderService } from "@/services/database.service";
+import { jsonError } from "@/lib/api-helpers";
+
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const salesOrder = await salesOrderService.getById(params.id);
+    if (!salesOrder) {
+      return NextResponse.json(
+        { error: "Sales Order not found" },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({
+      success: true,
+      salesOrder,
+    });
+  } catch (error: any) {
+    console.error("Sales Order GET error:", error);
+    return jsonError(error);
+  }
+}
+
+export async function PUT(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const body = await request.json();
+    
+    const result = SalesOrderFormSchema.safeParse(body);
+    if (!result.success) {
+      return NextResponse.json(
+        { error: result.error.issues.map(e => e.message).join(", ") },
+        { status: 400 }
+      );
+    }
+
+    const salesOrder = await salesOrderService.update(params.id, result.data, body.items || []);
+    
+    return NextResponse.json({
+      success: true,
+      salesOrder,
+    });
+  } catch (error: any) {
+    console.error("Sales Order PUT error:", error);
+    return jsonError(error);
+  }
+}
+
+export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const result = await salesOrderService.delete(params.id);
+    if (!result) {
+      return NextResponse.json(
+        { error: "Sales Order not found" },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({
+      success: true,
+      message: "Sales Order deleted successfully",
+    });
+  } catch (error: any) {
+    console.error("Sales Order DELETE error:", error);
+    return jsonError(error);
+  }
+}
