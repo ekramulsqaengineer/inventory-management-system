@@ -11,6 +11,7 @@ export async function GET(request: Request) {
     const query = searchParams.get("query");
     const customerId = searchParams.get("customerId");
     const status = searchParams.get("status");
+    const paymentStatus = searchParams.get("paymentStatus");
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
       search: query ?? undefined,
       customerId: customerId || undefined,
       status: status || undefined,
+      paymentStatus: paymentStatus || undefined,
       dateFrom: dateFrom ? new Date(dateFrom) : undefined,
       dateTo: dateTo ? new Date(dateTo) : undefined,
     };

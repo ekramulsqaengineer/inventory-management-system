@@ -857,6 +857,8 @@ export interface StockMovementChartData {
 export interface CategoryStockChartData {
   category: string;
   stock: number;
+  /** Number of active products in this category. */
+  productCount?: number;
 }
 
 export interface WarehouseStockChartData {
@@ -875,6 +877,9 @@ export interface StockLedgerEntry {
   previousStock: number;
   newStock: number;
   referenceNumber: string;
+  productName?: string;
+  warehouseName?: string;
+  userName?: string;
   userId: string;
   date: Date;
   remarks: string;

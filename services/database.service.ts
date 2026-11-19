@@ -3515,7 +3515,7 @@ export const reportService = {
   
   async getCategoryStockChart(): Promise<CategoryStockChartData[]> {
     const result = await pool.query(`
-      SELECT c.name, COALESCE(SUM(sb.total_stock), 0) as stock
+      SELECT c.name, COUNT(p.id) as product_count, COALESCE(SUM(sb.total_stock), 0) as stock
       FROM "Product" p
       JOIN "Category" c ON p.category_id = c.id
       LEFT JOIN "StockBalance" sb ON p.id = sb.product_id
@@ -3526,6 +3526,7 @@ export const reportService = {
     return result.rows.map(row => ({
       category: row.name,
       stock: parseInt(row.stock || "0"),
+      productCount: parseInt(row.product_count || "0"),
     }));
   },
   
@@ -3616,6 +3617,9 @@ export const reportService = {
       newStock: row.new_stock,
       referenceNumber: row.reference_id || '',
       userId: row.user_id,
+      productName: row.product_name,
+      warehouseName: row.warehouse_name,
+      userName: row.user_name,
       date: row.created_at,
       remarks: `${row.transaction_type} - ${row.reference_type || ''}`,
     }));
@@ -3958,32 +3962,433 @@ export const purchaseReturnService = {
   },
 };
 
-// ============ SALES ORDER SERVICE (stub — requires schema) ============
+// ============ SALES ORDER SERVICE ============
+
+const SALE_NUMBER_PREFIX = "SALE-";
+
+function paymentStatusFor(paid: number, due: number): "Unpaid" | "Partial" | "Paid" {
+  if (due <= 0) return "Paid";
+  return paid > 0 ? "Partial" : "Unpaid";
+}
+
 export const salesOrderService = {
-  async getAll(..._args: any[]): Promise<any[]> {
-    throw new DatabaseError(
-      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
-    );
+  async getAll(filters?: {
+    search?: string;
+    customerId?: string | null;
+    status?: string;
+    paymentStatus?: string;
+    dateFrom?: Date;
+    dateTo?: Date;
+  }) {
+    let query = `
+      SELECT s.id, s.sale_number, s.customer_id, s.customer_name, s.warehouse_id, s.status,
+             s.total_amount, s.discount, s.tax, s.grand_total, s.paid_amount, s.due_amount,
+             s.payment_status, s.payment_method, s.notes, s.created_at, s.updated_at,
+             COALESCE(c.name, s.customer_name, 'Walk-in') AS customer_display,
+             w.name AS warehouse_name
+      FROM "SalesOrder" s
+      LEFT JOIN "Customer" c ON s.customer_id = c.id
+      LEFT JOIN "Warehouse" w ON s.warehouse_id = w.id
+    `;
+    const params: any[] = [];
+    let paramCount = 0;
+
+    if (filters?.search?.trim()) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} (s.sale_number ILIKE $${paramCount} OR c.name ILIKE $${paramCount} OR s.customer_name ILIKE $${paramCount})`;
+      params.push(`%${filters.search.trim()}%`);
+    }
+    if (filters?.customerId) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} s.customer_id = $${paramCount}`;
+      params.push(filters.customerId);
+    }
+    if (filters?.status) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} s.status = $${paramCount}::sales_order_status_enum`;
+      params.push(filters.status);
+    }
+    if (filters?.paymentStatus) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} s.payment_status = $${paramCount}`;
+      params.push(filters.paymentStatus);
+    }
+    if (filters?.dateFrom) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} s.created_at >= $${paramCount}`;
+      params.push(filters.dateFrom);
+    }
+    if (filters?.dateTo) {
+      paramCount++;
+      query += ` ${paramCount === 1 ? "WHERE" : "AND"} s.created_at <= $${paramCount}`;
+      params.push(filters.dateTo);
+    }
+
+    query += " ORDER BY s.created_at DESC";
+
+    const result = await pool.query(query, params);
+    return result.rows.map((row) => ({
+      id: row.id,
+      saleNumber: row.sale_number,
+      customerId: row.customer_id,
+      customerName: row.customer_display,
+      warehouseId: row.warehouse_id,
+      warehouseName: row.warehouse_name,
+      status: row.status,
+      totalAmount: row.total_amount,
+      discount: row.discount,
+      tax: row.tax,
+      grandTotal: row.grand_total,
+      paidAmount: row.paid_amount,
+      dueAmount: row.due_amount,
+      paymentStatus: row.payment_status,
+      paymentMethod: row.payment_method,
+      notes: row.notes,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      // Keep the legacy `pos` consumer shape working (purchase-page style contract).
+      poNumber: row.sale_number,
+      supplier: { name: row.customer_display },
+    }));
   },
-  async getById(..._args: any[]): Promise<any> {
-    throw new DatabaseError(
-      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
+
+  async getById(id: string) {
+    const saleResult = await pool.query(
+      `SELECT s.*, COALESCE(c.name, s.customer_name, 'Walk-in') AS customer_display,
+              w.name AS warehouse_name, c.phone AS customer_phone, c.address AS customer_address,
+              c.email AS customer_email
+       FROM "SalesOrder" s
+       LEFT JOIN "Customer" c ON s.customer_id = c.id
+       LEFT JOIN "Warehouse" w ON s.warehouse_id = w.id
+       WHERE s.id = $1`,
+      [id]
     );
+    if (saleResult.rows.length === 0) return null;
+    const sale = saleResult.rows[0];
+
+    const itemsResult = await pool.query(
+      `SELECT si.id, si.product_id, si.quantity, si.unit_price, si.discount, si.tax, si.total_amount,
+              p.name AS product_name, p.sku AS product_sku
+       FROM "SalesOrderItem" si
+       LEFT JOIN "Product" p ON si.product_id = p.id
+       WHERE si.sale_id = $1
+       ORDER BY si.id`,
+      [id]
+    );
+
+    const paymentsResult = await pool.query(
+      'SELECT id, amount, method, paid_at, notes FROM "SalesOrderPayment" WHERE sale_id = $1 ORDER BY paid_at',
+      [id]
+    );
+
+    return {
+      id: sale.id,
+      saleNumber: sale.sale_number,
+      customerId: sale.customer_id,
+      customerName: sale.customer_display,
+      customerPhone: sale.customer_phone,
+      customerEmail: sale.customer_email,
+      customerAddress: sale.customer_address,
+      customer: sale.customer_id ? { id: sale.customer_id, name: sale.customer_display } : null,
+      warehouseId: sale.warehouse_id,
+      warehouseName: sale.warehouse_name,
+      status: sale.status,
+      totalAmount: sale.total_amount,
+      discount: sale.discount,
+      tax: sale.tax,
+      grandTotal: sale.grand_total,
+      paidAmount: sale.paid_amount,
+      dueAmount: sale.due_amount,
+      paymentStatus: sale.payment_status,
+      paymentMethod: sale.payment_method,
+      notes: sale.notes,
+      createdAt: sale.created_at,
+      updatedAt: sale.updated_at,
+      items: itemsResult.rows.map((item) => ({
+        id: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        productSku: item.product_sku,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        discount: item.discount,
+        tax: item.tax,
+        totalAmount: item.total_amount,
+      })),
+      payments: paymentsResult.rows.map((p) => ({
+        id: p.id,
+        amount: p.amount,
+        method: p.method,
+        paidAt: p.paid_at,
+        notes: p.notes,
+      })),
+      // Legacy contract aliases kept for the purchase-page style consumer.
+      poNumber: sale.sale_number,
+      supplier: { name: sale.customer_display },
+    };
   },
-  async create(..._args: any[]): Promise<any> {
-    throw new DatabaseError(
-      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
-    );
+
+  async create(data: any, items: any[]) {
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new DatabaseError("At least one sale item is required.");
+    }
+    if (!data.warehouseId) {
+      throw new DatabaseError("A warehouse must be selected for the sale (stock is deducted from it).");
+    }
+    for (const item of items) {
+      if (!item?.productId) throw new DatabaseError("Every item requires a product.");
+      if (!(Number(item.quantity) > 0)) throw new DatabaseError("Item quantity must be positive.");
+      if (!(Number(item.unitPrice) >= 0)) throw new DatabaseError("Item unit price is invalid.");
+    }
+    const isWalkIn = !data.customerId;
+    if (isWalkIn && !String(data.customerName ?? "").trim()) {
+      throw new DatabaseError("Walk-in sales require a customer name.");
+    }
+
+    return await withTransaction(async (client) => {
+      // Validate warehouse
+      const warehouseCheck = await client.query('SELECT id FROM "Warehouse" WHERE id = $1', [data.warehouseId]);
+      if (warehouseCheck.rows.length === 0) {
+        throw new DatabaseError("Selected warehouse does not exist.");
+      }
+      // Validate customer (if any)
+      if (data.customerId) {
+        const customerCheck = await client.query('SELECT id FROM "Customer" WHERE id = $1', [data.customerId]);
+        if (customerCheck.rows.length === 0) {
+          throw new DatabaseError("Selected customer does not exist.");
+        }
+      }
+      // Validate products exist
+      const productIds = [...new Set(items.map((i) => i.productId))];
+      const productCheck = await client.query('SELECT id, selling_price FROM "Product" WHERE id = ANY($1::uuid[])', [productIds]);
+      if (productCheck.rows.length !== productIds.length) {
+        throw new DatabaseError("One or more selected products do not exist.");
+      }
+
+      // Lock stock rows (FOR UPDATE) and verify availability before writing anything
+      for (const item of items) {
+        const stockResult = await client.query(
+          'SELECT total_stock, available_stock FROM "StockBalance" WHERE warehouse_id = $1 AND product_id = $2 FOR UPDATE',
+          [data.warehouseId, item.productId]
+        );
+        const available = stockResult.rows.length > 0 ? Number(stockResult.rows[0].available_stock) : 0;
+        const product = productCheck.rows.find((r) => r.id === item.productId);
+        const label = product ? `product ${item.productId}` : "product";
+        if (available < Number(item.quantity)) {
+          throw new DatabaseError(`Insufficient stock for ${label}. Available: ${available}, requested: ${item.quantity}.`);
+        }
+      }
+
+      // Authoritative totals
+      let totalAmount = 0;
+      const computedItems = items.map((item) => {
+        const quantity = Number(item.quantity);
+        const unitPrice = Number(item.unitPrice);
+        const itemDiscount = Number(item.discount || 0);
+        const itemTax = Number(item.tax || 0);
+        const lineGross = quantity * unitPrice;
+        const itemTotal = lineGross - itemDiscount + itemTax;
+        totalAmount += itemTotal;
+        return { ...item, quantity, unitPrice, discount: itemDiscount, tax: itemTax, total: itemTotal };
+      });
+
+      const discount = Number(data.discount || 0);
+      const tax = Number(data.tax || 0);
+      if (discount < 0 || tax < 0) throw new DatabaseError("Discount and tax cannot be negative.");
+      const grandTotal = totalAmount - discount + tax;
+      if (grandTotal < 0) throw new DatabaseError("Grand total cannot be negative.");
+
+      const paidAmount = Number(data.paidAmount || 0);
+      if (paidAmount < 0) throw new DatabaseError("Paid amount cannot be negative.");
+      if (paidAmount > grandTotal + 1e-9) {
+        throw new DatabaseError("Paid amount cannot exceed the grand total.");
+      }
+      const dueAmount = Math.max(0, grandTotal - paidAmount);
+      const paymentStatus = paymentStatusFor(paidAmount, dueAmount);
+
+      const saleNumber = String(data.saleNumber ?? "").trim() || `${SALE_NUMBER_PREFIX}${Date.now()}`;
+
+      const saleResult = await client.query(
+        `INSERT INTO "SalesOrder" (sale_number, customer_id, customer_name, warehouse_id, status, total_amount, discount, tax, grand_total, paid_amount, due_amount, payment_status, payment_method, notes)
+         VALUES ($1, $2, $3, $4, $5::sales_order_status_enum, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING *`,
+        [
+          saleNumber,
+          data.customerId ?? null,
+          isWalkIn ? String(data.customerName).trim() : null,
+          data.warehouseId,
+          data.status ?? "Completed",
+          totalAmount,
+          discount,
+          tax,
+          grandTotal,
+          paidAmount,
+          dueAmount,
+          paymentStatus,
+          data.paymentMethod ?? "Cash",
+          data.notes ?? null,
+        ]
+      );
+      const sale = saleResult.rows[0];
+
+      // Insert items, deduct stock, write movements — all inside the transaction
+      for (const item of computedItems) {
+        await client.query(
+          `INSERT INTO "SalesOrderItem" (sale_id, product_id, quantity, unit_price, discount, tax, total_amount)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [sale.id, item.productId, item.quantity, item.unitPrice, item.discount, item.tax, item.total]
+        );
+
+        const out = await upsertStockBalance(client, data.warehouseId, item.productId, -item.quantity);
+        await insertStockMovement(client, {
+          productId: item.productId,
+          warehouseId: data.warehouseId,
+          transactionType: "STOCK_OUT",
+          quantity: item.quantity,
+          previousStock: out.previousStock,
+          newStock: out.newStock,
+          referenceId: sale.id,
+          referenceType: "SALE",
+        });
+      }
+
+      // Record initial payment + outstanding balance
+      if (paidAmount > 0) {
+        await client.query(
+          'INSERT INTO "SalesOrderPayment" (sale_id, amount, method, notes) VALUES ($1, $2, $3, $4)',
+          [sale.id, paidAmount, data.paymentMethod ?? "Cash", "Initial payment at sale"]
+        );
+      }
+      if (dueAmount > 0 && data.customerId) {
+        await client.query(
+          'UPDATE "Customer" SET outstanding_balance = outstanding_balance + $1, updated_at = NOW() WHERE id = $2',
+          [dueAmount, data.customerId]
+        );
+      }
+
+      return this.getById(sale.id);
+    });
   },
-  async update(..._args: any[]): Promise<any> {
-    throw new DatabaseError(
-      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
-    );
+
+  async update(id: string, data: any, _items?: any[]) {
+    if (Array.isArray(_items) && _items.length > 0) {
+      throw new DatabaseError("Sale items cannot be edited after stock has been deducted. Create a new sale instead.");
+    }
+
+    try {
+      return await withTransaction(async (client) => {
+        const existing = await client.query('SELECT * FROM "SalesOrder" WHERE id = $1 FOR UPDATE', [id]);
+        if (existing.rows.length === 0) return null;
+        const current = existing.rows[0];
+        const newStatus = data.status ?? current.status;
+        const allowed = ["Draft", "Confirmed", "Completed", "Cancelled"];
+        if (!allowed.includes(newStatus)) {
+          throw new DatabaseError("Invalid status.");
+        }
+
+        const isCancelling = current.status !== "Cancelled" && newStatus === "Cancelled";
+
+        if (isCancelling) {
+          // Restock every sold item in this transaction
+          const itemsResult = await client.query('SELECT product_id, quantity FROM "SalesOrderItem" WHERE sale_id = $1', [id]);
+          for (const item of itemsResult.rows) {
+            const inn = await upsertStockBalance(client, current.warehouse_id, item.product_id, Number(item.quantity));
+            await insertStockMovement(client, {
+              productId: item.product_id,
+              warehouseId: current.warehouse_id,
+              transactionType: "STOCK_IN",
+              quantity: Number(item.quantity),
+              previousStock: inn.previousStock,
+              newStock: inn.newStock,
+              referenceId: id,
+              referenceType: "SALE_CANCEL",
+            });
+          }
+          // Clear the customer's outstanding balance for the cancelled sale
+          if (Number(current.due_amount) > 0 && current.customer_id) {
+            await client.query(
+              'UPDATE "Customer" SET outstanding_balance = GREATEST(outstanding_balance - $1, 0), updated_at = NOW() WHERE id = $2',
+              [Number(current.due_amount), current.customer_id]
+            );
+          }
+        }
+
+        await client.query(
+          `UPDATE "SalesOrder" SET status = $1::sales_order_status_enum, payment_method = $2, notes = $3, updated_at = NOW()
+           WHERE id = $4`,
+          [
+            newStatus,
+            data.paymentMethod ?? current.payment_method,
+            data.notes !== undefined ? data.notes : current.notes,
+            id,
+          ]
+        );
+
+        return this.getById(id);
+      });
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
   },
-  async delete(..._args: any[]): Promise<boolean> {
-    throw new DatabaseError(
-      'Sales module is not available. It requires SalesOrder and SalesItem tables which do not exist in this database.'
-    );
+
+  async delete(id: string): Promise<boolean> {
+    try {
+      return await withTransaction(async (client) => {
+        const existing = await client.query('SELECT status FROM "SalesOrder" WHERE id = $1 FOR UPDATE', [id]);
+        if (existing.rows.length === 0) return false;
+        const status = existing.rows[0].status as string;
+        if (status !== "Draft" && status !== "Cancelled") {
+          throw new DatabaseError(`Only Draft or Cancelled sales can be deleted. This one is ${status}. Cancel it first to restore stock.`);
+        }
+        const result = await client.query('DELETE FROM "SalesOrder" WHERE id = $1', [id]);
+        return (result.rowCount ?? 0) > 0;
+      });
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
+  },
+
+  /** Record an additional payment against a sale. */
+  async recordPayment(id: string, amount: number, method: string, notes?: string | null) {
+    if (!(amount > 0)) throw new DatabaseError("Payment amount must be positive.");
+
+    try {
+      return await withTransaction(async (client) => {
+        const existing = await client.query('SELECT * FROM "SalesOrder" WHERE id = $1 FOR UPDATE', [id]);
+        if (existing.rows.length === 0) return null;
+        const current = existing.rows[0];
+        if (current.status === "Cancelled") {
+          throw new DatabaseError("This sale is cancelled — no payments can be recorded.");
+        }
+        const due = Number(current.due_amount);
+        if (amount > due + 1e-9) {
+          throw new DatabaseError(`Payment of ${amount.toFixed(2)} exceeds the due amount of ${due.toFixed(2)}.`);
+        }
+
+        await client.query(
+          'INSERT INTO "SalesOrderPayment" (sale_id, amount, method, notes) VALUES ($1, $2, $3, $4)',
+          [id, amount, method, notes ?? null]
+        );
+
+        const newPaid = Number(current.paid_amount) + amount;
+        const newDue = Math.max(0, due - amount);
+        const newStatus = paymentStatusFor(newPaid, newDue);
+        await client.query(
+          'UPDATE "SalesOrder" SET paid_amount = $1, due_amount = $2, payment_status = $3, payment_method = $4, updated_at = NOW() WHERE id = $5',
+          [newPaid, newDue, newStatus, method, id]
+        );
+        if (current.customer_id && amount > 0) {
+          await client.query(
+            'UPDATE "Customer" SET outstanding_balance = GREATEST(outstanding_balance - $1, 0), updated_at = NOW() WHERE id = $2',
+            [amount, current.customer_id]
+          );
+        }
+
+        return this.getById(id);
+      });
+    } catch (error: any) {
+      throw mapDatabaseError(error);
+    }
   },
 };
 

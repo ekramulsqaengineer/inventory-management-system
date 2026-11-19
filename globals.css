@@ -228,3 +228,23 @@ body {
     pointer-events: auto;
   }
 }
+
+/* Print styles — used by the invoice view (only the invoice is printed) */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .invoice-print, .invoice-print * {
+    visibility: visible;
+  }
+  .invoice-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  .print-hidden,
+  .print-hidden * {
+    display: none !important;
+  }
+}

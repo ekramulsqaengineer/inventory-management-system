@@ -167,6 +167,8 @@ export default function CrudPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint]);
 
+
+
   const filteredRows = useMemo(() => {
     let out = rows;
     const trimmed = query.trim();
@@ -191,6 +193,24 @@ export default function CrudPage({
     setEditingRow(null);
     setModal("create");
   };
+
+  // Deep-link support for dashboard quick actions and global search:
+  //   /x?add=1    → open the create modal once on mount (param is stripped after use)
+  //   /x?query=q  → seed the search box
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const queryParam = params.get("query");
+    if (queryParam) setQuery(queryParam);
+    if (params.get("add") === "1") {
+      openCreate();
+      params.delete("add");
+      const rest = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    }
+    // Run once on mount only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openEdit = (row: any) => {
     const next: Record<string, any> = { ...row };

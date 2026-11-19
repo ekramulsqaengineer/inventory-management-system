@@ -450,21 +450,36 @@ export type BatchExpirySearchValues = z.infer<typeof BatchExpirySearchSchema>;
 // ============ SALES ORDER VALIDATION ============
 
 export const SalesOrderFormSchema = z.object({
-  customerId: z.string().uuid(),
-  status: z.string().default("Pending"),
+  customerId: z.string().uuid().nullable().optional(), // null/omitted = walk-in customer
+  customerName: z.string().max(255).nullable().optional(), // walk-in customer display name
+  warehouseId: z.string().uuid(),
+  saleNumber: z.string().max(100).optional(),
+  status: z.string().default("Completed"),
   totalAmount: z.number().default(0),
   discount: z.number().default(0),
   tax: z.number().default(0),
   grandTotal: z.number(),
+  paidAmount: z.number().default(0),
+  paymentMethod: z.string().max(50).default("Cash"),
   notes: z.string().nullable().optional(),
 });
 
 export type SalesOrderFormValues = z.infer<typeof SalesOrderFormSchema>;
 
+/** Record an additional payment against an existing sale. */
+export const SalePaymentSchema = z.object({
+  amount: z.number().positive("Payment amount must be positive"),
+  method: z.string().min(1, "Payment method is required").max(50).default("Cash"),
+  notes: z.string().nullable().optional(),
+});
+
+export type SalePaymentValues = z.infer<typeof SalePaymentSchema>;
+
 export const SalesOrderSearchSchema = z.object({
   search: z.string().optional(),
   customerId: z.string().uuid().nullish(),
   status: z.string().optional(),
+  paymentStatus: z.string().optional(),
   dateFrom: z.date().optional(),
   dateTo: z.date().optional(),
 });
