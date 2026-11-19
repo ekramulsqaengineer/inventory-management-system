@@ -20,10 +20,17 @@ interface ModalProps {
  */
 export default function Modal({ title, children, onClose, maxWidth = "max-w-2xl", footer }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Always call the latest onClose from the document-level listener without
+  // re-running the mount effect (re-running steals focus from form inputs).
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     document.addEventListener("keydown", handleKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -33,7 +40,10 @@ export default function Modal({ title, children, onClose, maxWidth = "max-w-2xl"
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose]);
+    // Focus the dialog once on mount only. Depending on onClose here re-ran the
+    // effect on every parent render, yanking focus out of inputs after each keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div

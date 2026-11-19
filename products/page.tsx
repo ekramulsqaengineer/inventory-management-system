@@ -50,6 +50,30 @@ interface ProductTableRow {
   trackExpiry?: boolean;
 }
 
+/** Blank product used to seed form state in "Add" mode so inputs stay controlled. */
+const emptyProduct: ProductTableRow = {
+  id: "",
+  name: "",
+  sku: "",
+  category: "",
+  brand: "",
+  unit: "",
+  purchasePrice: 0,
+  sellingPrice: 0,
+  stock: 0,
+  isActive: true,
+  description: null,
+  minimumStock: 0,
+  maximumStock: null,
+  taxRate: 0,
+  reorderPoint: 0,
+  barcode: null,
+  qrCode: null,
+  trackBatch: false,
+  trackSerial: false,
+  trackExpiry: false,
+};
+
 export default function ProductsPage() {
   const [products, setProducts] = useState<ProductTableRow[]>([]);
   const [search, setSearch] = useState({
@@ -63,6 +87,10 @@ export default function ProductsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [currentProduct, setCurrentProduct] = useState<ProductTableRow | null>(null);
+
+  /** Merge a field update into the product being edited/created (controlled form state). */
+  const updateField = <K extends keyof ProductTableRow>(field: K, value: ProductTableRow[K]) =>
+    setCurrentProduct((prev) => ({ ...(prev ?? emptyProduct), [field]: value }));
 
   // Fetch products
   useEffect(() => {
@@ -132,7 +160,11 @@ export default function ProductsPage() {
         <div className="flex justify-between items-center mb-6">
           <h1 className="text-2xl font-bold text-gray-900">Product Management</h1>
           <button
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setEditing(false);
+              setCurrentProduct(null);
+              setModalOpen(true);
+            }}
             className="bg-primary text-white px-4 py-2 rounded hover:bg-primary-dark transition-colors"
           >
             <Plus className="mr-2 h-4 w-4" /> Add Product
@@ -283,7 +315,11 @@ export default function ProductsPage() {
                       <div className="flex gap-2">
                         <Edit
                           className="h-4 w-4 text-primary hover:text-primary-dark transition-colors"
-                          onClick={() => setCurrentProduct(product)}
+                          onClick={() => {
+                            setEditing(true);
+                            setCurrentProduct(product);
+                            setModalOpen(true);
+                          }}
                         />
                         <Delete
                           className="h-4 w-4 text-red-500 hover:text-red-600 transition-colors"
@@ -375,6 +411,7 @@ export default function ProductsPage() {
                     type="text"
                     name="name"
                     value={currentProduct?.name || ""}
+                    onChange={(e) => updateField("name", e.target.value)}
                     required
                     className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     placeholder="Enter product name"
@@ -388,6 +425,7 @@ export default function ProductsPage() {
                     type="text"
                     name="sku"
                     value={currentProduct?.sku || ""}
+                    onChange={(e) => updateField("sku", e.target.value)}
                     required
                     className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     placeholder="Enter SKU"
@@ -445,6 +483,7 @@ export default function ProductsPage() {
                   type="number"
                   name="purchasePrice"
                   value={currentProduct?.purchasePrice || 0}
+                  onChange={(e) => updateField("purchasePrice", parseFloat(e.target.value) || 0)}
                   step="0.01"
                   min="0"
                   className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -459,6 +498,7 @@ export default function ProductsPage() {
                   type="number"
                   name="sellingPrice"
                   value={currentProduct?.sellingPrice || 0}
+                  onChange={(e) => updateField("sellingPrice", parseFloat(e.target.value) || 0)}
                   step="0.01"
                   min="0"
                   className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -473,6 +513,7 @@ export default function ProductsPage() {
                   type="number"
                   name="minimumStock"
                   value={currentProduct?.minimumStock || 0}
+                  onChange={(e) => updateField("minimumStock", parseInt(e.target.value, 10) || 0)}
                   min="0"
                   className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 />
@@ -485,6 +526,9 @@ export default function ProductsPage() {
                   type="number"
                   name="maximumStock"
                   value={currentProduct?.maximumStock ?? ""}
+                  onChange={(e) =>
+                    updateField("maximumStock", e.target.value === "" ? null : parseInt(e.target.value, 10) || 0)
+                  }
                   min="0"
                   className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 />
@@ -497,6 +541,7 @@ export default function ProductsPage() {
                   type="number"
                   name="taxRate"
                   value={currentProduct?.taxRate || 0}
+                  onChange={(e) => updateField("taxRate", parseFloat(e.target.value) || 0)}
                   step="0.01"
                   min="0"
                   max="100"
@@ -513,6 +558,7 @@ export default function ProductsPage() {
                     type="number"
                     name="reorderPoint"
                     value={currentProduct?.reorderPoint || 0}
+                    onChange={(e) => updateField("reorderPoint", parseInt(e.target.value, 10) || 0)}
                     min="0"
                     className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   />
@@ -525,6 +571,7 @@ export default function ProductsPage() {
                     type="text"
                     name="barcode"
                     value={currentProduct?.barcode || ""}
+                    onChange={(e) => updateField("barcode", e.target.value)}
                     className="w-full px-3 py-2 border rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     placeholder="Enter barcode (optional)"
                   />
@@ -539,6 +586,7 @@ export default function ProductsPage() {
                     type="checkbox"
                     name="trackBatch"
                     checked={currentProduct?.trackBatch || false}
+                    onChange={(e) => updateField("trackBatch", e.target.checked)}
                     className="w-4 h-4 rounded border-gray-500 focus-visible:ring-primary"
                   />
                 </div>
@@ -550,6 +598,7 @@ export default function ProductsPage() {
                     type="checkbox"
                     name="trackSerial"
                     checked={currentProduct?.trackSerial || false}
+                    onChange={(e) => updateField("trackSerial", e.target.checked)}
                     className="w-4 h-4 rounded border-gray-500 focus-visible:ring-primary"
                   />
                 </div>
@@ -563,6 +612,7 @@ export default function ProductsPage() {
                     type="checkbox"
                     name="trackExpiry"
                     checked={currentProduct?.trackExpiry || false}
+                    onChange={(e) => updateField("trackExpiry", e.target.checked)}
                     className="w-4 h-4 rounded border-gray-500 focus-visible:ring-primary"
                   />
                 </div>
@@ -574,6 +624,7 @@ export default function ProductsPage() {
                     type="checkbox"
                     name="isActive"
                     checked={currentProduct?.isActive !== false}
+                    onChange={(e) => updateField("isActive", e.target.checked)}
                     className="w-4 h-4 rounded border-gray-500 focus-visible:ring-primary"
                   />
                 </div>
