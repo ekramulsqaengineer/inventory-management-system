@@ -310,14 +310,51 @@ export const authService = {
   },
 };
 
+/**
+ * Validate a proposed parent for `categoryId` (pass null on create).
+ * Enforces:
+ * - the parent exists,
+ * - a category is never its own parent,
+ * - no circular relationships (walking up the ancestor chain from the proposed parent).
+ */
+async function assertValidParent(categoryId: string | null, parentId: string | null | undefined): Promise<void> {
+  if (!parentId) return;
+  if (categoryId && parentId === categoryId) {
+    throw new DatabaseError("A category cannot be its own parent.");
+  }
+  const seen = new Set<string>();
+  let current: string | null = parentId;
+  while (current) {
+    if (categoryId && current === categoryId) {
+      throw new DatabaseError("Circular category relationships are not allowed.");
+    }
+    if (seen.has(current)) {
+      // Pre-existing inconsistency in the data — stop walking to avoid an infinite loop.
+      break;
+    }
+    seen.add(current);
+    const result: import("pg").QueryResult<{ parent_id: string | null }> = await pool.query<{
+      parent_id: string | null;
+    }>('SELECT parent_id FROM "Category" WHERE id = $1', [current]);
+    if (result.rows.length === 0) {
+      throw new DatabaseError("Selected parent category does not exist.");
+    }
+    current = result.rows[0].parent_id ?? null;
+  }
+}
+
 // ============ CATEGORY SERVICE ============
 
 export const categoryService = {
   async getAll(): Promise<Category[]> {
+    // Fetch everything, then flatten to a tree order (parents first, alphabetical)
+    // so the UI can render an indented hierarchy and depth is available per row.
     const result = await pool.query(
-      "SELECT id, name, description, parent_id, image_url, is_active, created_at, updated_at FROM \"Category\" ORDER BY name"
+      "SELECT id, name, description, parent_id, image_url, is_active, created_at, updated_at FROM \"Category\""
     );
-    return result.rows.map(row => ({
+    const rows = result.rows;
+
+    const mapRow = (row: any, depth: number): Category => ({
       id: row.id,
       name: row.name,
       description: row.description,
@@ -326,9 +363,38 @@ export const categoryService = {
       children: [], // Will be fetched separately if needed
       imageUrl: row.image_url,
       isActive: row.is_active,
+      depth,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-    }));
+    });
+
+    const byParent = new Map<string | null, any[]>();
+    for (const row of rows) {
+      const key = row.parent_id ?? null;
+      const bucket = byParent.get(key) ?? [];
+      bucket.push(row);
+      byParent.set(key, bucket);
+    }
+    const byName = (a: any, b: any) => String(a.name).localeCompare(String(b.name));
+    for (const bucket of byParent.values()) bucket.sort(byName);
+
+    const flat: Category[] = [];
+    const walk = (parentId: string | null, depth: number) => {
+      for (const row of byParent.get(parentId) ?? []) {
+        flat.push(mapRow(row, depth));
+        walk(row.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    if (flat.length < rows.length) {
+      // Surface orphaned rows rather than silently dropping them from the listing.
+      const seen = new Set(flat.map((category) => category.id));
+      rows
+        .filter((row: any) => !seen.has(row.id))
+        .sort(byName)
+        .forEach((row: any) => flat.push(mapRow(row, 0)));
+    }
+    return flat;
   },
 
   async getById(id: string): Promise<Category | null> {
@@ -354,9 +420,11 @@ export const categoryService = {
   },
 
   async create(data: CategoryFormValues): Promise<Category> {
+    const parentId = data.parentId ?? null;
+    await assertValidParent(null, parentId);
     const result = await pool.query(
       "INSERT INTO \"Category\" (name, description, parent_id, image_url, is_active) VALUES ($1, $2, $3, $4, $5) RETURNING *",
-      [data.name, data.description, data.parentId, data.imageUrl, data.isActive]
+      [data.name, data.description ?? null, parentId, data.imageUrl ?? null, data.isActive]
     );
     return {
       id: result.rows[0].id,
@@ -373,9 +441,11 @@ export const categoryService = {
   },
 
   async update(id: string, data: CategoryFormValues): Promise<Category | null> {
+    const parentId = data.parentId ?? null;
+    await assertValidParent(id, parentId);
     const result = await pool.query(
       "UPDATE \"Category\" SET name = $1, description = $2, parent_id = $3, image_url = $4, is_active = $5, updated_at = NOW() WHERE id = $6 RETURNING *",
-      [data.name, data.description, data.parentId, data.imageUrl, data.isActive, id]
+      [data.name, data.description ?? null, parentId, data.imageUrl ?? null, data.isActive, id]
     );
     if (result.rows.length === 0) return null;
     

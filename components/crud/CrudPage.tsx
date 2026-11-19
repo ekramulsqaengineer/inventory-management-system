@@ -20,7 +20,7 @@ import Toast, { ToastData } from "./Toast";
 export interface CrudField {
   name: string;
   label: string;
-  type?: "text" | "number" | "email" | "select" | "date" | "textarea" | "checkbox";
+  type?: "text" | "number" | "email" | "select" | "date" | "textarea" | "checkbox" | "radio";
   required?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
@@ -30,6 +30,16 @@ export interface CrudField {
   maxLength?: number;
   /** textarea rows */
   rows?: number;
+  /** Hide this field unless the predicate passes for the current form state. */
+  visibleWhen?: (form: Record<string, any>) => boolean;
+  /** Mark this field required (visually and via native validation) conditionally. */
+  requiredWhen?: (form: Record<string, any>) => boolean;
+  /** Never include this field in the request payload (UI-only state). */
+  excludeFromPayload?: boolean;
+  /** Derive the initial value when opening the edit modal and the row lacks this field. */
+  defaultFromRow?: (row: any) => any;
+  /** Extra form updates to merge when this field's value changes (e.g. clear dependent fields). */
+  onChangeExtra?: (value: any) => Record<string, any>;
 }
 
 export interface CrudColumn {
@@ -65,6 +75,8 @@ interface CrudPageProps {
   pageSize?: number;
   /** Label for the create button */
   addLabel?: string;
+  /** Called after a successful create/update/delete (e.g. to refresh parent option lists) */
+  onChanged?: () => void;
 }
 
 function formatCell(value: any): string {
@@ -112,6 +124,7 @@ export default function CrudPage({
   canDelete = true,
   pageSize = 10,
   addLabel = "Add New",
+  onChanged,
 }: CrudPageProps) {
   const getRowId = rowId ?? ((row: any) => row?.id as string);
 
@@ -182,7 +195,13 @@ export default function CrudPage({
   const openEdit = (row: any) => {
     const next: Record<string, any> = { ...row };
     for (const field of fields) {
-      if (next[field.name] === undefined) next[field.name] = field.type === "checkbox" ? false : "";
+      if (next[field.name] === undefined) {
+        next[field.name] = field.defaultFromRow
+          ? field.defaultFromRow(row)
+          : field.type === "checkbox"
+            ? false
+            : "";
+      }
     }
     setForm(next);
     setEditingRow(row);
@@ -203,6 +222,7 @@ export default function CrudPage({
   const buildPayload = () => {
     const payload: Record<string, any> = {};
     for (const field of fields) {
+      if (field.excludeFromPayload) continue;
       const raw = form[field.name];
       if (field.type === "number") {
         payload[field.name] = raw === "" || raw === null || raw === undefined ? (field.required ? 0 : undefined) : Number(raw);
@@ -238,6 +258,7 @@ export default function CrudPage({
       showToast("success", isEdit ? `${title.replace(/s$/, "")} updated successfully` : `${title.replace(/s$/, "")} created successfully`);
       closeModal();
       await load();
+      onChanged?.();
     } catch (err: any) {
       showToast("error", err?.message || "Failed to save");
     } finally {
@@ -257,6 +278,7 @@ export default function CrudPage({
       showToast("success", "Deleted successfully");
       setDeleting(null);
       await load();
+      onChanged?.();
     } catch (err: any) {
       showToast("error", err?.message || "Failed to delete");
     } finally {
@@ -486,20 +508,61 @@ export default function CrudPage({
         >
           <form id="crud-form" onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {fields.map((field) => {
+              if (field.visibleWhen && !field.visibleWhen(form)) return null;
               const value = form[field.name];
+              const isRequired = field.requiredWhen ? Boolean(field.requiredWhen(form)) : field.required;
               const common = {
                 id: `field-${field.name}`,
                 name: field.name,
-                required: field.required,
+                required: isRequired,
                 disabled: saving,
               };
               const label = (
                 <label htmlFor={`field-${field.name}`} className="block text-sm font-medium text-gray-700 mb-1">
                   {field.label}
-                  {field.required && <span className="text-red-500 ml-0.5">*</span>}
+                  {isRequired && <span className="text-red-500 ml-0.5">*</span>}
                 </label>
               );
 
+              if (field.type === "radio") {
+                return (
+                  <div key={field.name} className="md:col-span-2" role="radiogroup" aria-label={field.label}>
+                    <span className="block text-sm font-medium text-gray-700 mb-2">
+                      {field.label}
+                      {isRequired && <span className="text-red-500 ml-0.5">*</span>}
+                    </span>
+                    <div className="flex flex-wrap gap-3">
+                      {(field.options ?? []).map((option) => (
+                        <label
+                          key={option.value}
+                          className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium cursor-pointer transition-colors ${
+                            value === option.value
+                              ? "border-blue-500 bg-blue-50 text-blue-700"
+                              : "border-gray-200 text-gray-700 hover:border-gray-300"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={field.name}
+                            value={option.value}
+                            checked={value === option.value}
+                            onChange={() =>
+                              setForm({
+                                ...form,
+                                [field.name]: option.value,
+                                ...(field.onChangeExtra ? field.onChangeExtra(option.value) : {}),
+                              })
+                            }
+                            disabled={saving}
+                            className="h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          {option.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
               if (field.type === "checkbox") {
                 return (
                   <div key={field.name} className="flex items-center gap-3 pt-6">
@@ -595,7 +658,7 @@ export default function CrudPage({
           }
         >
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-            {fields.map((field) => (
+            {fields.filter((field) => !field.excludeFromPayload).map((field) => (
               <div key={field.name}>
                 <dt className="text-xs font-medium text-gray-500 uppercase tracking-wider">{field.label}</dt>
                 <dd className="mt-1 text-sm text-gray-900 whitespace-pre-wrap">

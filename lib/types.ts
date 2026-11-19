@@ -165,6 +165,8 @@ export interface Category {
   children: Category[];
   imageUrl: string | null;
   isActive: boolean;
+  /** Nesting level in the tree-ordered API response (0 = top-level parent). */
+  depth?: number;
   createdAt: Date;
   updatedAt: Date;
 }
