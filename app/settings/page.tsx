@@ -73,7 +73,7 @@ const FINANCIAL_YEAR_STARTS = [
 ];
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
-const ALLOWED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
+const ALLOWED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
 
 function inputClass(hasError?: boolean) {
   return `input ${hasError ? "border-red-500 ring-1 ring-red-500" : ""}`;
@@ -161,7 +161,7 @@ export default function SettingsPage() {
     }
     const ext = "." + (file.name.split(".").pop() ?? "").toLowerCase();
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
-      setLogoError(`Unsupported file type "${ext}". Use PNG, JPG, JPEG, WEBP or SVG.`);
+      setLogoError(`Unsupported file type "${ext}". Use PNG, JPG, JPEG or WEBP.`);
       return;
     }
 
@@ -354,14 +354,14 @@ export default function SettingsPage() {
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept=".png,.jpg,.jpeg,.webp,.svg"
+                        accept=".png,.jpg,.jpeg,.webp"
                         onChange={handleLogoSelected}
                         className="hidden"
                         aria-label="Upload company logo"
                       />
                     </div>
                     <p className="text-xs text-gray-500 mt-2 leading-5">
-                      PNG, JPG, JPEG, WEBP or SVG (sanitized). Maximum file size <strong>2 MB</strong>.
+                      PNG, JPG, JPEG or WEBP. Maximum file size <strong>2 MB</strong>.
                       <br />Logo appears in the sidebar and (optionally) the page footer.
                     </p>
                     {logoError && (
