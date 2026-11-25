@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { reportService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const kpis = await reportService.getKPIs();
 
     return NextResponse.json({

@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { StockTransferFormSchema, StockTransferItemFormSchema } from "@/lib/validations";
 import { stockTransferService } from "@/services/database.service";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
     const sourceWarehouseId = searchParams.get("sourceWarehouseId");
@@ -16,23 +20,20 @@ export async function GET(request: Request) {
     };
 
     const transfers = await stockTransferService.getAll(filters);
-    return NextResponse.json({
-      success: true,
-      transfers,
-    });
+    return NextResponse.json({ success: true, transfers });
   } catch (error: any) {
     console.error("Stock Transfers GET error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = StockTransferFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -52,17 +53,10 @@ export async function POST(request: Request) {
       }
     }
 
-    const transfer = await stockTransferService.create(result.data, items);
-    
-    return NextResponse.json({
-      success: true,
-      transfer,
-    });
+    const transfer = await stockTransferService.create(result.data, items, auth.actorUserId);
+    return NextResponse.json({ success: true, transfer });
   } catch (error: any) {
     console.error("Stock Transfers POST error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }

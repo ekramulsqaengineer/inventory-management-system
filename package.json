@@ -6,7 +6,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev-local.cjs",
     "build": "next build",
     "db:seed": "node prisma/seed.js",
     "start": "next start",

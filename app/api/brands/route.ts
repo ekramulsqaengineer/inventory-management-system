@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { BrandFormSchema } from "@/lib/validations";
 import { brandService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
@@ -18,6 +18,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = BrandFormSchema.safeParse(body);
@@ -28,7 +31,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const brand = await brandService.create(result.data);
+    const brand = await brandService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

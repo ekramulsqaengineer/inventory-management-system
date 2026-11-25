@@ -3,10 +3,13 @@ import {
   DeliveryOrderFormSchema, DeliveryOrderSearchSchema 
 } from "@/lib/validations";
 import { deliveryService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const salesOrderId = searchParams.get("salesOrderId");
@@ -39,6 +42,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = DeliveryOrderFormSchema.safeParse(body);
@@ -49,7 +55,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const deliveryOrder = await deliveryService.create(result.data, body.items || []);
+    const deliveryOrder = await deliveryService.create(result.data, body.items || [], auth.actorUserId);
     
     return NextResponse.json({
       success: true,

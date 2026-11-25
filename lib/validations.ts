@@ -211,28 +211,64 @@ export type GRNItemFormValues = z.infer<typeof GRNItemFormSchema>;
 
 // ============ STOCK TRANSFER VALIDATION ============
 
-export const StockTransferFormSchema = z.object({
+export const StockTransferCreateSchema = z.object({
   transferNumber: z.string().min(1, "Transfer number is required").max(100),
   sourceWarehouseId: z.string().uuid(),
   destinationWarehouseId: z.string().uuid(),
-  status: z.enum(["Draft", "Pending", "Approved", "InTransit", "Received", "Rejected", "Cancelled"]),
-  transferDate: z.date().optional(),
-  expectedDeliveryDate: z.date().nullable().optional(),
-  actualDeliveryDate: z.date().nullable().optional(),
+  // Server controls initial status; client-supplied lifecycle status is ignored by route/service.
+  status: z.enum(["Draft", "Pending"]).optional(),
+  transferDate: z.coerce.date().optional(),
+  expectedDeliveryDate: z.coerce.date().nullable().optional(),
+  actualDeliveryDate: z.coerce.date().nullable().optional(),
   notes: z.string().nullable().optional(),
 });
 
-export type StockTransferFormValues = z.infer<typeof StockTransferFormSchema>;
+export type StockTransferCreateValues = z.infer<typeof StockTransferCreateSchema>;
+
+// Backward-compatible exports
+export const StockTransferFormSchema = StockTransferCreateSchema;
+export type StockTransferFormValues = StockTransferCreateValues;
 
 // ============ STOCK TRANSFER ITEM VALIDATION ============
 
 export const StockTransferItemFormSchema = z.object({
   productId: z.string().uuid(),
-  quantity: z.number().int().positive("Quantity must be positive"),
-  unitPrice: z.number().positive("Unit price must be positive"),
+  quantity: z.number().positive("Quantity must be positive"),
+  unitPrice: z.number().min(0, "Unit price cannot be negative").optional(),
 });
 
 export type StockTransferItemFormValues = z.infer<typeof StockTransferItemFormSchema>;
+
+export const StockTransferActionItemSchema = z.object({
+  transferItemId: z.string().uuid().optional(),
+  productId: z.string().uuid().optional(),
+  quantity: z.number().positive("Quantity must be positive"),
+}).refine((v) => Boolean(v.transferItemId || v.productId), {
+  message: "transferItemId or productId is required",
+});
+
+export const StockTransferApproveSchema = z.object({
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+
+export const StockTransferDispatchSchema = z.object({
+  items: z.array(StockTransferActionItemSchema).min(1, "At least one dispatch item is required"),
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+
+export const StockTransferReceiveSchema = z.object({
+  items: z.array(StockTransferActionItemSchema).min(1, "At least one receive item is required"),
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+
+export const StockTransferReturnSchema = z.object({
+  items: z.array(StockTransferActionItemSchema).min(1, "At least one return item is required"),
+  reason: z.string().trim().min(1, "Return reason is required").max(500),
+});
+
+export const StockTransferCancelSchema = z.object({
+  reason: z.string().trim().min(1, "Cancel/reject reason is required").max(500),
+});
 
 // ============ STOCK ADJUSTMENT VALIDATION ============
 
@@ -348,7 +384,9 @@ export const PermissionSchema = z.enum([
   "STOCK_TRANSFER_VIEW",
   "STOCK_TRANSFER_CREATE",
   "STOCK_TRANSFER_APPROVE",
+  "STOCK_TRANSFER_DISPATCH",
   "STOCK_TRANSFER_RECEIVE",
+  "STOCK_TRANSFER_RETURN",
   "REPORT_VIEW",
   "REPORT_EXPORT",
   "NOTIFICATION_VIEW",
@@ -488,18 +526,47 @@ export type SalesOrderSearchValues = z.infer<typeof SalesOrderSearchSchema>;
 
 // ============ PURCHASE RETURN VALIDATION ============
 
+export const PurchaseReturnItemFormSchema = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().positive("Return quantity must be positive"),
+  unitPrice: z.number().min(0).default(0),
+});
+
 export const PurchaseReturnFormSchema = z.object({
+  purchaseId: z.string().uuid().nullable().optional(),
+  grnId: z.string().uuid().nullable().optional(),
   supplierId: z.string().uuid(),
-  status: z.string().default("Pending"),
+  warehouseId: z.string().uuid(),
+  status: z.string().default("Draft"),
+  reason: z.string().min(1, "Return reason is required"),
   notes: z.string().nullable().optional(),
+  items: z.array(PurchaseReturnItemFormSchema).min(1, "At least one return item is required").optional(),
 });
 
 export type PurchaseReturnFormValues = z.infer<typeof PurchaseReturnFormSchema>;
 
+/** Partial update allowed for lifecycle transitions (Draft→Approved→Posted→Cancelled). */
+export const PurchaseReturnUpdateSchema = z.object({
+  warehouseId: z.string().uuid().optional(),
+  purchaseId: z.string().uuid().nullable().optional(),
+  grnId: z.string().uuid().nullable().optional(),
+  supplierId: z.string().uuid().optional(),
+  status: z.string().optional(),
+  reason: z.string().optional(),
+  notes: z.string().nullable().optional(),
+  items: z.array(PurchaseReturnItemFormSchema).optional(),
+});
+
+export type PurchaseReturnUpdateValues = z.infer<typeof PurchaseReturnUpdateSchema>;
+
 export const PurchaseReturnSearchSchema = z.object({
   search: z.string().optional(),
   supplierId: z.string().uuid().nullish(),
+  warehouseId: z.string().uuid().nullish(),
+  purchaseId: z.string().uuid().nullish(),
   status: z.string().optional(),
+  dateFrom: z.date().optional(),
+  dateTo: z.date().optional(),
 });
 
 export type PurchaseReturnSearchValues = z.infer<typeof PurchaseReturnSearchSchema>;
@@ -574,18 +641,48 @@ export type RoleSearchValues = z.infer<typeof RoleSearchSchema>;
 
 // ============ SALES RETURN VALIDATION ============
 
+export const SalesReturnItemFormSchema = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().positive("Return quantity must be positive"),
+  unitPrice: z.number().min(0).default(0),
+  condition: z.enum(["resellable", "damaged", "lost"]).default("resellable"),
+});
+
 export const SalesReturnFormSchema = z.object({
-  customerId: z.string().uuid(),
-  status: z.string().default("Pending"),
+  saleId: z.string().uuid().nullable().optional(),
+  customerId: z.string().uuid().nullable().optional(),
+  customerName: z.string().max(255).nullable().optional(), // denormalized from sale (walk-in)
+  warehouseId: z.string().uuid(),
+  status: z.string().default("Draft"),
+  reason: z.string().min(1, "Return reason is required"),
   notes: z.string().nullable().optional(),
+  items: z.array(SalesReturnItemFormSchema).min(1, "At least one return item is required").optional(),
 });
 
 export type SalesReturnFormValues = z.infer<typeof SalesReturnFormSchema>;
 
+/** Partial update allowed for lifecycle transitions (Draft→Approved→Posted→Cancelled). */
+export const SalesReturnUpdateSchema = z.object({
+  warehouseId: z.string().uuid().optional(),
+  saleId: z.string().uuid().nullable().optional(),
+  customerId: z.string().uuid().nullable().optional(),
+  customerName: z.string().nullable().optional(),
+  status: z.string().optional(),
+  reason: z.string().optional(),
+  notes: z.string().nullable().optional(),
+  items: z.array(SalesReturnItemFormSchema).optional(),
+});
+
+export type SalesReturnUpdateValues = z.infer<typeof SalesReturnUpdateSchema>;
+
 export const SalesReturnSearchSchema = z.object({
   search: z.string().optional(),
   customerId: z.string().uuid().nullish(),
+  saleId: z.string().uuid().nullish(),
+  warehouseId: z.string().uuid().nullish(),
   status: z.string().optional(),
+  dateFrom: z.date().optional(),
+  dateTo: z.date().optional(),
 });
 
 export type SalesReturnSearchValues = z.infer<typeof SalesReturnSearchSchema>;

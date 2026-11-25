@@ -3,10 +3,13 @@ import {
   SystemSettingsFormSchema, SystemSettingsSearchSchema 
 } from "@/lib/validations";
 import { systemSettingsService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const key = searchParams.get("key");
 
@@ -35,6 +38,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = SystemSettingsFormSchema.safeParse(body);
@@ -45,7 +51,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const settings = await systemSettingsService.create(result.data);
+    const settings = await systemSettingsService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

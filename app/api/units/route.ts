@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { UnitFormSchema } from "@/lib/validations";
 import { unitService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
@@ -18,6 +18,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = UnitFormSchema.safeParse(body);
@@ -28,7 +31,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const unit = await unitService.create(result.data);
+    const unit = await unitService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

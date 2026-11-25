@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { WarehouseFormSchema } from "@/lib/validations";
 import { warehouseService } from "@/services/database.service";
-import { jsonError, parseId } from "@/lib/api-helpers";
+import { jsonError, parseId, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const record = await warehouseService.getById(id);
     if (!record) {
@@ -25,6 +28,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const body = await request.json();
     const result = WarehouseFormSchema.safeParse(body);
@@ -35,7 +41,7 @@ export async function PUT(
       );
     }
 
-    const record = await warehouseService.update(id, result.data);
+    const record = await warehouseService.update(id, result.data, auth.actorUserId);
     if (!record) {
       return NextResponse.json({ error: "Warehouse not found" }, { status: 404 });
     }
@@ -51,13 +57,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const validId = parseId(id);
     if (!validId) {
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
     }
 
-    const deleted = await warehouseService.delete(validId);
+    const deleted = await warehouseService.delete(validId, auth.actorUserId);
     if (!deleted) {
       return NextResponse.json({ error: "Warehouse not found" }, { status: 404 });
     }

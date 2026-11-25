@@ -158,10 +158,10 @@ CREATE TABLE IF NOT EXISTS "Unit" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- ProductBatches table
+-- ProductBatches table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "ProductBatch" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    product_id UUID NOT NULL REFERENCES "Product"(id) ON DELETE CASCADE,
+    product_id UUID NOT NULL,
     batch_number VARCHAR(100) UNIQUE NOT NULL,
     expiry_date TIMESTAMP,
     manufacturing_date TIMESTAMP,
@@ -270,11 +270,11 @@ CREATE TABLE IF NOT EXISTS "PurchaseOrder" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- PurchaseItems table
+-- PurchaseItems table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "PurchaseItem" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     purchase_order_id UUID NOT NULL REFERENCES "PurchaseOrder"(id) ON DELETE CASCADE,
-    product_id UUID NOT NULL REFERENCES "Product"(id),
+    product_id UUID NOT NULL,
     quantity FLOAT NOT NULL,
     unit_price FLOAT NOT NULL,
     discount FLOAT DEFAULT 0,
@@ -302,11 +302,11 @@ CREATE TABLE IF NOT EXISTS "GoodsReceivedNote" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- GoodsReceivedItems table
+-- GoodsReceivedItems table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "GoodsReceivedItem" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     grn_id UUID NOT NULL REFERENCES "GoodsReceivedNote"(id) ON DELETE CASCADE,
-    product_id UUID NOT NULL REFERENCES "Product"(id),
+    product_id UUID NOT NULL,
     purchase_item_id UUID REFERENCES "PurchaseItem"(id) ON DELETE SET NULL,
     quantity FLOAT NOT NULL,
     received_quantity FLOAT,
@@ -320,10 +320,10 @@ CREATE TABLE IF NOT EXISTS "GoodsReceivedItem" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- StockBalance table
+-- StockBalance table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "StockBalance" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    product_id UUID NOT NULL REFERENCES "Product"(id) ON DELETE CASCADE,
+    product_id UUID NOT NULL,
     warehouse_id UUID NOT NULL REFERENCES "Warehouse"(id),
     total_stock FLOAT DEFAULT 0,
     available_stock FLOAT DEFAULT 0,
@@ -334,10 +334,10 @@ CREATE TABLE IF NOT EXISTS "StockBalance" (
     UNIQUE(product_id, warehouse_id)
 );
 
--- StockMovement table (immutable ledger)
+-- StockMovement table (immutable ledger, FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "StockMovement" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    product_id UUID NOT NULL REFERENCES "Product"(id) ON DELETE CASCADE,
+    product_id UUID NOT NULL,
     warehouse_id UUID NOT NULL REFERENCES "Warehouse"(id),
     transaction_type stock_movement_type_enum NOT NULL,
     quantity FLOAT NOT NULL,
@@ -364,11 +364,11 @@ CREATE TABLE IF NOT EXISTS "StockTransfer" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- StockTransferItems table
+-- StockTransferItems table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "StockTransferItem" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     transfer_id UUID NOT NULL REFERENCES "StockTransfer"(id) ON DELETE CASCADE,
-    product_id UUID NOT NULL REFERENCES "Product"(id),
+    product_id UUID NOT NULL,
     quantity FLOAT NOT NULL,
     quantity_transferred FLOAT DEFAULT 0,
     unit_price FLOAT,
@@ -377,11 +377,11 @@ CREATE TABLE IF NOT EXISTS "StockTransferItem" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- StockAdjustments table
+-- StockAdjustments table (FK to Product added after Product is created)
 CREATE TABLE IF NOT EXISTS "StockAdjustment" (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     adjustment_number VARCHAR(100) UNIQUE NOT NULL,
-    product_id UUID NOT NULL REFERENCES "Product"(id),
+    product_id UUID NOT NULL,
     warehouse_id UUID REFERENCES "Warehouse"(id),
     adjustment_type adjustment_type_enum NOT NULL,
     quantity FLOAT NOT NULL,
@@ -420,13 +420,45 @@ CREATE TABLE IF NOT EXISTS "Product" (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
--- Add foreign key constraints for Product
-ALTER TABLE "Product" ADD CONSTRAINT "Product_category_id_fkey" FOREIGN KEY (category_id) REFERENCES "Category"(id) ON DELETE SET NULL;
-ALTER TABLE "Product" ADD CONSTRAINT "Product_brand_id_fkey" FOREIGN KEY (brand_id) REFERENCES "Brand"(id) ON DELETE SET NULL;
-ALTER TABLE "Product" ADD CONSTRAINT "Product_unit_id_fkey" FOREIGN KEY (unit_id) REFERENCES "Unit"(id) ON DELETE SET NULL;
+-- Add foreign key constraints for Product (idempotent for re-runs/existing DBs)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Product_category_id_fkey') THEN
+        ALTER TABLE "Product" ADD CONSTRAINT "Product_category_id_fkey" FOREIGN KEY (category_id) REFERENCES "Category"(id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Product_brand_id_fkey') THEN
+        ALTER TABLE "Product" ADD CONSTRAINT "Product_brand_id_fkey" FOREIGN KEY (brand_id) REFERENCES "Brand"(id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Product_unit_id_fkey') THEN
+        ALTER TABLE "Product" ADD CONSTRAINT "Product_unit_id_fkey" FOREIGN KEY (unit_id) REFERENCES "Unit"(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
--- ProductBatch foreign key
-ALTER TABLE "ProductBatch" ADD CONSTRAINT "ProductBatch_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id) ON DELETE CASCADE;
+-- Deferred foreign keys to Product (tables created before Product for fresh-install ordering safety)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ProductBatch_product_id_fkey') THEN
+        ALTER TABLE "ProductBatch" ADD CONSTRAINT "ProductBatch_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'PurchaseItem_product_id_fkey') THEN
+        ALTER TABLE "PurchaseItem" ADD CONSTRAINT "PurchaseItem_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'GoodsReceivedItem_product_id_fkey') THEN
+        ALTER TABLE "GoodsReceivedItem" ADD CONSTRAINT "GoodsReceivedItem_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'StockBalance_product_id_fkey') THEN
+        ALTER TABLE "StockBalance" ADD CONSTRAINT "StockBalance_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'StockMovement_product_id_fkey') THEN
+        ALTER TABLE "StockMovement" ADD CONSTRAINT "StockMovement_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'StockTransferItem_product_id_fkey') THEN
+        ALTER TABLE "StockTransferItem" ADD CONSTRAINT "StockTransferItem_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'StockAdjustment_product_id_fkey') THEN
+        ALTER TABLE "StockAdjustment" ADD CONSTRAINT "StockAdjustment_product_id_fkey" FOREIGN KEY (product_id) REFERENCES "Product"(id);
+    END IF;
+END $$;
 
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS "Idx_User_email" ON "User"(email);

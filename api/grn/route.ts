@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { GRNFormSchema, GRNItemFormSchema } from "@/lib/validations";
 import { grnService } from "@/services/database.service";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const supplierId = searchParams.get("supplierId");
     const warehouseId = searchParams.get("warehouseId");
@@ -18,23 +22,20 @@ export async function GET(request: Request) {
     };
 
     const grns = await grnService.getAll(filters);
-    return NextResponse.json({
-      success: true,
-      grns,
-    });
+    return NextResponse.json({ success: true, grns });
   } catch (error: any) {
     console.error("GRNs GET error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = GRNFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -54,17 +55,10 @@ export async function POST(request: Request) {
       }
     }
 
-    const grn = await grnService.create(result.data, items);
-    
-    return NextResponse.json({
-      success: true,
-      grn,
-    });
+    const grn = await grnService.create(result.data, items, auth.actorUserId);
+    return NextResponse.json({ success: true, grn });
   } catch (error: any) {
     console.error("GRNs POST error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }

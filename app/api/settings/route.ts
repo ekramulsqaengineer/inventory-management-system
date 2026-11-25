@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { Pool } from "pg";
-import { cookies } from "next/headers";
 import { CompanySettingsUpdateSchema } from "@/lib/validations";
-import { jsonError } from "@/lib/api-helpers";
-import { verifySessionToken, SESSION_COOKIE, isAdminRole } from "@/lib/session";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 import type { CompanySettingsData } from "@/lib/company-settings";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -64,8 +62,11 @@ async function readSettings(): Promise<CompanySettingsData> {
   return rowToSettingsData(result.rows[0]);
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const settings = await readSettings();
     return NextResponse.json({ success: true, settings });
   } catch (error: any) {
@@ -76,12 +77,8 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   try {
-    // Only admins may change company settings (defense in depth — proxy also enforces this).
-    const cookieStore = await cookies();
-    const session = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
-    if (!session || !isAdminRole(session.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
 
     const body = await request.json();
     const result = CompanySettingsUpdateSchema.safeParse(body);
@@ -93,84 +90,97 @@ export async function PUT(request: Request) {
     }
     const data = result.data;
 
-    const update = await pool.query(
-      `UPDATE "CompanySettings" SET
-         company_name = $1,
-         company_legal_name = $2,
-         company_email = $3,
-         contact_person = $4,
-         business_registration_number = $5,
-         tax_registration_number = $6,
-         website = $7,
-         phone = $8,
-         alt_phone = $9,
-         address = $10,
-         city = $11,
-         state = $12,
-         country = $13,
-         postal_code = $14,
-         tax_rate = $15,
-         currency = $16,
-         timezone = $17,
-         date_format = $18,
-         number_format = $19,
-         financial_year_start = $20,
-         invoice_prefix = $21,
-         purchase_order_prefix = $22,
-         grn_prefix = $23,
-         invoice_footer = $24,
-         terms_conditions = $25,
-         signatory_name = $26,
-         signatory_designation = $27,
-         copyright_text = $28,
-         copyright_year = $29,
-         footer_message = $30,
-         footer_link = $31,
-         show_logo_in_footer = $32,
-         show_copyright = $33,
-         updated_at = NOW()
-       WHERE id = $34
-       RETURNING *`,
-      [
-        data.companyName,
-        data.companyLegalName ?? null,
-        data.companyEmail ?? null,
-        data.contactPerson ?? null,
-        data.businessRegistrationNumber ?? null,
-        data.taxRegistrationNumber ?? null,
-        data.website ?? null,
-        data.phone ?? null,
-        data.altPhone ?? null,
-        data.address ?? null,
-        data.city ?? null,
-        data.state ?? null,
-        data.country,
-        data.postalCode ?? null,
-        data.taxRate,
-        data.currency,
-        data.timezone,
-        data.dateFormat,
-        data.numberFormat,
-        data.financialYearStart,
-        data.invoicePrefix,
-        data.purchaseOrderPrefix,
-        data.grnPrefix,
-        data.invoiceFooter ?? null,
-        data.termsConditions ?? null,
-        data.signatoryName ?? null,
-        data.signatoryDesignation ?? null,
-        data.copyrightText ?? null,
-        data.copyrightYear,
-        data.footerMessage ?? null,
-        data.footerLink ?? null,
-        data.showLogoInFooter,
-        data.showCopyright,
-        SINGLETON_ID,
-      ]
-    );
-
-    const settings = rowToSettingsData(update.rows[0]);
-    return NextResponse.json({ success: true, settings });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const update = await client.query(
+        `UPDATE "CompanySettings" SET
+           company_name = $1,
+           company_legal_name = $2,
+           company_email = $3,
+           contact_person = $4,
+           business_registration_number = $5,
+           tax_registration_number = $6,
+           website = $7,
+           phone = $8,
+           alt_phone = $9,
+           address = $10,
+           city = $11,
+           state = $12,
+           country = $13,
+           postal_code = $14,
+           tax_rate = $15,
+           currency = $16,
+           timezone = $17,
+           date_format = $18,
+           number_format = $19,
+           financial_year_start = $20,
+           invoice_prefix = $21,
+           purchase_order_prefix = $22,
+           grn_prefix = $23,
+           invoice_footer = $24,
+           terms_conditions = $25,
+           signatory_name = $26,
+           signatory_designation = $27,
+           copyright_text = $28,
+           copyright_year = $29,
+           footer_message = $30,
+           footer_link = $31,
+           show_logo_in_footer = $32,
+           show_copyright = $33,
+           updated_at = NOW()
+         WHERE id = $34
+         RETURNING *`,
+        [
+          data.companyName,
+          data.companyLegalName ?? null,
+          data.companyEmail ?? null,
+          data.contactPerson ?? null,
+          data.businessRegistrationNumber ?? null,
+          data.taxRegistrationNumber ?? null,
+          data.website ?? null,
+          data.phone ?? null,
+          data.altPhone ?? null,
+          data.address ?? null,
+          data.city ?? null,
+          data.state ?? null,
+          data.country,
+          data.postalCode ?? null,
+          data.taxRate,
+          data.currency,
+          data.timezone,
+          data.dateFormat,
+          data.numberFormat,
+          data.financialYearStart,
+          data.invoicePrefix,
+          data.purchaseOrderPrefix,
+          data.grnPrefix,
+          data.invoiceFooter ?? null,
+          data.termsConditions ?? null,
+          data.signatoryName ?? null,
+          data.signatoryDesignation ?? null,
+          data.copyrightText ?? null,
+          data.copyrightYear,
+          data.footerMessage ?? null,
+          data.footerLink ?? null,
+          data.showLogoInFooter,
+          data.showCopyright,
+          SINGLETON_ID,
+        ]
+      );
+      await client.query(
+        `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        ["UPDATE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ fieldsUpdated: Object.keys(data) })]
+      );
+      await client.query("COMMIT");
+      const settings = rowToSettingsData(update.rows[0]);
+      return NextResponse.json({ success: true, settings });
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
   } catch (error: any) {
     console.error("Settings PUT error:", error);
     return jsonError(error);

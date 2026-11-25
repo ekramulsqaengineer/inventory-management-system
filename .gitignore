@@ -64,3 +64,6 @@ next-env.d.ts
 
 # Git internal hooks folder
 /hooks/
+
+# Local Netlify folder
+.netlify

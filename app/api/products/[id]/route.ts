@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { ProductFormSchema } from "@/lib/validations";
 import { productService } from "@/services/database.service";
-import { jsonError, parseId } from "@/lib/api-helpers";
+import { jsonError, parseId, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const product = await productService.getById(id);
 
@@ -33,6 +36,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const body = await request.json();
 
@@ -44,7 +50,7 @@ export async function PUT(
       );
     }
 
-    const product = await productService.update(id, result.data);
+    const product = await productService.update(id, result.data, auth.actorUserId);
 
     if (!product) {
       return NextResponse.json(
@@ -68,13 +74,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const validId = parseId(id);
     if (!validId) {
       return NextResponse.json({ error: "Invalid product id" }, { status: 400 });
     }
 
-    const deleted = await productService.delete(validId);
+    const deleted = await productService.delete(validId, auth.actorUserId);
     if (!deleted) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }

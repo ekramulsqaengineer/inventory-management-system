@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { PurchaseReturnFormSchema } from "@/lib/validations";
+import { PurchaseReturnUpdateSchema } from "@/lib/validations";
 import { purchaseReturnService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const purchaseReturn = await purchaseReturnService.getById(id);
     if (!purchaseReturn) {
       return NextResponse.json(
@@ -23,21 +29,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function PUT(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const body = await request.json();
-    
-    const result = PurchaseReturnFormSchema.safeParse(body);
+
+    const result = PurchaseReturnUpdateSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error.issues.map(e => e.message).join(", ") },
+        { error: result.error.issues.map((e) => e.message).join(", ") },
         { status: 400 }
       );
     }
 
-    const purchaseReturn = await purchaseReturnService.update(id, result.data, body.items || []);
-    
+    const purchaseReturn = await purchaseReturnService.update(id, result.data, body.items || [], auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       purchaseReturn,
@@ -48,10 +60,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const result = await purchaseReturnService.delete(id);
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
+    const result = await purchaseReturnService.delete(id, auth.actorUserId);
     if (!result) {
       return NextResponse.json(
         { error: "Purchase Return not found" },

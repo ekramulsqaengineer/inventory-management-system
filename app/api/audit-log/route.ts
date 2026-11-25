@@ -3,10 +3,20 @@ import {
   AuditLogFormSchema, AuditLogSearchSchema 
 } from "@/lib/validations";
 import { auditLogService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
+
+/**
+ * NOTE: Generic audit-log write endpoint retained for compatibility/admin tooling.
+ * Normal domain mutations must write audit records in the same DB transaction as the
+ * business mutation (not via this endpoint). This endpoint is authenticated,
+ * permission-restricted, and always binds actor identity to the server session.
+ */
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const module = searchParams.get("module");
@@ -39,6 +49,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = AuditLogFormSchema.safeParse(body);
@@ -49,7 +62,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const log = await auditLogService.create(result.data);
+    // Ignore client-supplied actor IDs; bind to authenticated session.
+    const log = await auditLogService.create({ ...result.data, userId: auth.actorUserId }, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

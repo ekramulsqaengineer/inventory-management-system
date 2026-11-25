@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { PurchaseOrderFormSchema, PurchaseOrderSearchSchema } from "@/lib/validations";
 import { purchaseOrderService } from "@/services/database.service";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const supplierId = searchParams.get("supplierId");
@@ -28,23 +32,20 @@ export async function GET(request: Request) {
     }
 
     const pos = await purchaseOrderService.getAll(filters);
-    return NextResponse.json({
-      success: true,
-      pos,
-    });
+    return NextResponse.json({ success: true, pos });
   } catch (error: any) {
     console.error("Purchase Orders GET error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = PurchaseOrderFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -53,17 +54,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const po = await purchaseOrderService.create(result.data, body.items || []);
-    
-    return NextResponse.json({
-      success: true,
-      po,
-    });
+    const po = await purchaseOrderService.create(result.data, body.items || [], auth.actorUserId);
+    return NextResponse.json({ success: true, po });
   } catch (error: any) {
     console.error("Purchase Orders POST error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }

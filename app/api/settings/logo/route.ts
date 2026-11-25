@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { Pool } from "pg";
 import { getStore } from "@netlify/blobs";
 import crypto from "crypto";
-import { verifySessionToken, SESSION_COOKIE, isAdminRole } from "@/lib/session";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 import {
   COMPANY_LOGO_STORE,
   LOGO_API_PREFIX,
@@ -58,11 +56,8 @@ async function deleteLogoBlob(logoPath: string | null): Promise<void> {
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const session = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
-    if (!session || !isAdminRole(session.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
 
     const formData = await request.formData();
     const file = formData.get("logo") as File | null;
@@ -125,7 +120,7 @@ export async function POST(request: Request) {
             contentType,
             originalFileName: (file.name || "").slice(0, 255),
             uploadedAt: new Date().toISOString(),
-            uploadedBy: session.email ?? session.sub,
+            uploadedBy: auth.session.email ?? auth.actorUserId,
           },
         }
       );
@@ -136,17 +131,27 @@ export async function POST(request: Request) {
 
     const previousLogoPath = await getExistingLogoPath();
     const newLogoPath = `${LOGO_API_PREFIX}${key}`;
+    const client = await pool.connect();
     try {
-      await pool.query(
+      await client.query("BEGIN");
+      await client.query(
         'INSERT INTO "CompanySettings" (id, logo_path) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET logo_path = $2, updated_at = NOW()',
         [SINGLETON_ID, newLogoPath]
       );
+      await client.query(
+        `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        ["UPDATE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ field: "logo_path", previousLogoPath, newLogoPath })]
+      );
+      await client.query("COMMIT");
     } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
       // Compensating cleanup: don't leave an orphaned blob pointing at nothing (or vice versa).
       console.error("Logo database update failed; rolling back blob:", error);
       await deleteLogoBlob(newLogoPath);
+      client.release();
       throw error;
     }
+    client.release();
 
     // DB now references the new blob — safe to remove the old one (best-effort).
     await deleteLogoBlob(previousLogoPath);
@@ -162,19 +167,30 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const session = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
-    if (!session || !isAdminRole(session.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
 
     const previousLogoPath = await getExistingLogoPath();
-    await pool.query(
-      'UPDATE "CompanySettings" SET logo_path = NULL, updated_at = NOW() WHERE id = $1',
-      [SINGLETON_ID]
-    );
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        'UPDATE "CompanySettings" SET logo_path = NULL, updated_at = NOW() WHERE id = $1',
+        [SINGLETON_ID]
+      );
+      await client.query(
+        `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        ["DELETE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ field: "logo_path", previousLogoPath })]
+      );
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+      throw e;
+    }
+    client.release();
 
     // The DB no longer references the blob — remove it (best-effort).
     await deleteLogoBlob(previousLogoPath);

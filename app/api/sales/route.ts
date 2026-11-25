@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { 
-  SalesOrderFormSchema, SalesOrderSearchSchema 
-} from "@/lib/validations";
+import { SalesOrderFormSchema, SalesOrderSearchSchema } from "@/lib/validations";
 import { salesOrderService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const customerId = searchParams.get("customerId");
@@ -45,8 +46,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = SalesOrderFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -55,8 +59,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const salesOrder = await salesOrderService.create(result.data, body.items || []);
-    
+    const salesOrder = await salesOrderService.create(result.data, body.items || [], auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       salesOrder,

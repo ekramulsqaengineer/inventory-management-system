@@ -1,41 +1,36 @@
 import { NextResponse } from "next/server";
 import { ProductFormSchema } from "@/lib/validations";
 import { productService } from "@/services/database.service";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const product = await productService.getById(params.id);
-    
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+    const { id } = await params;
+    const product = await productService.getById(id);
     if (!product) {
-      return NextResponse.json(
-        { error: "Product not found" },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
-    
-    return NextResponse.json({
-      success: true,
-      product,
-    });
+    return NextResponse.json({ success: true, product });
   } catch (error: any) {
     console.error("Product GET by ID error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }
 
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+    const { id } = await params;
     const body = await request.json();
-    
     const result = ProductFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -43,25 +38,13 @@ export async function PUT(
         { status: 400 }
       );
     }
-
-    const product = await productService.update(params.id, result.data);
-    
+    const product = await productService.update(id, result.data, auth.actorUserId);
     if (!product) {
-      return NextResponse.json(
-        { error: "Product not found" },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
-    
-    return NextResponse.json({
-      success: true,
-      product,
-    });
+    return NextResponse.json({ success: true, product });
   } catch (error: any) {
     console.error("Product PUT error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }

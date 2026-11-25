@@ -22,6 +22,10 @@ export interface SessionUser {
   role: string;
   name: string | null;
   email: string;
+  /** Resolved permissions at login. Optional for tokens issued before R1. */
+  perms?: string[];
+  /** Permission version claim for server-side stale-session invalidation. Optional for legacy tokens. */
+  pv?: number;
   iat: number;
   exp: number;
 }
@@ -29,8 +33,10 @@ export interface SessionUser {
 function getSecret(): string {
   const secret = process.env.JWT_SECRET || process.env.SESSION_SECRET;
   if (secret && secret.length >= 16) return secret;
-  // Never hardcode a production secret. If missing, derive a random per-process key
-  // (safe default — forces re-login on restart but never ships a guessable value).
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Server authentication is not configured. Set JWT_SECRET or SESSION_SECRET.");
+  }
+  // Dev/test fallback: stable within the current process, never used in production.
   return process.env.__SESSION_SECRET_FALLBACK ?? (process.env.__SESSION_SECRET_FALLBACK = crypto.randomBytes(32).toString("hex"));
 }
 
@@ -42,13 +48,19 @@ function sign(data: string): string {
   return crypto.createHmac("sha256", getSecret()).update(data).digest("base64url");
 }
 
-export function createSessionToken(user: { id: string; role: string; name: string | null; email: string }): string {
+export function createSessionToken(
+  user: { id: string; role: string; name: string | null; email: string },
+  permissions?: readonly string[],
+  permissionVersion?: number
+): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionUser = {
     sub: user.id,
     role: user.role,
     name: user.name ?? null,
     email: user.email,
+    perms: permissions ? [...permissions] : undefined,
+    pv: typeof permissionVersion === "number" && Number.isFinite(permissionVersion) ? permissionVersion : 0,
     iat: now,
     exp: now + SESSION_TTL_SECONDS,
   };
@@ -79,7 +91,8 @@ export function verifySessionToken(token: string | undefined | null): SessionUse
 
   if (!payload?.sub || !payload?.role || !payload?.exp || !payload?.iat) return null;
   if (Math.floor(Date.now() / 1000) >= payload.exp) return null;
-  return payload;
+  const pv = typeof (payload as any).pv === "number" && Number.isFinite((payload as any).pv) ? (payload as any).pv : 0;
+  return { ...payload, pv };
 }
 
 export function sessionCookieOptions() {

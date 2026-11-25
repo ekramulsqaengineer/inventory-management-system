@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { CompanySettingsSchema } from "@/lib/validations";
-import { reportService } from "@/services/database.service";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
-    const settings = await reportService.getKPIs();
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
     // In a real app, would fetch actual company settings from DB
     const defaultSettings = {
       companyName: "Inventory Management System",
@@ -12,24 +13,18 @@ export async function GET(request: Request) {
       currency: "USD",
       timezone: "UTC",
     };
-    
-    return NextResponse.json({
-      success: true,
-      settings: defaultSettings,
-    });
+    return NextResponse.json({ success: true, settings: defaultSettings });
   } catch (error: any) {
     console.error("Settings GET error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }
 
 export async function PUT(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
     const body = await request.json();
-    
     const result = CompanySettingsSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -37,18 +32,13 @@ export async function PUT(request: Request) {
         { status: 400 }
       );
     }
-    
-    // In a real app, would save the settings to DB
-    return NextResponse.json({
-      success: true,
-      message: "Settings updated successfully",
-      settings: result.data,
-    });
+    // Legacy endpoint does not persist settings; do not claim success without transactional audit.
+    return NextResponse.json(
+      { error: "Settings update is not implemented in this legacy endpoint. No changes were made." },
+      { status: 501 }
+    );
   } catch (error: any) {
     console.error("Settings PUT error:", error);
-    return NextResponse.json(
-      { error: error.message || "Internal server error" },
-      { status: 500 }
-    );
+    return jsonError(error);
   }
 }

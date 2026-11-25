@@ -3,10 +3,13 @@ import {
   BatchExpiryFormSchema, BatchExpirySearchSchema 
 } from "@/lib/validations";
 import { batchExpiryService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const productId = searchParams.get("productId");
@@ -41,6 +44,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = BatchExpiryFormSchema.safeParse(body);
@@ -51,7 +57,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const item = await batchExpiryService.create(result.data);
+    const item = await batchExpiryService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

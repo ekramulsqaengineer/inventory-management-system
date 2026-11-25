@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { SalesReturnFormSchema } from "@/lib/validations";
+import { SalesReturnUpdateSchema } from "@/lib/validations";
 import { salesReturnService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const salesReturn = await salesReturnService.getById(id);
     if (!salesReturn) {
       return NextResponse.json(
@@ -23,21 +29,27 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function PUT(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const body = await request.json();
-    
-    const result = SalesReturnFormSchema.safeParse(body);
+
+    const result = SalesReturnUpdateSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
-        { error: result.error.issues.map(e => e.message).join(", ") },
+        { error: result.error.issues.map((e) => e.message).join(", ") },
         { status: 400 }
       );
     }
 
-    const salesReturn = await salesReturnService.update(id, result.data, body.items || []);
-    
+    const salesReturn = await salesReturnService.update(id, result.data, body.items || [], auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       salesReturn,
@@ -48,10 +60,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const result = await salesReturnService.delete(id);
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
+    const result = await salesReturnService.delete(id, auth.actorUserId);
     if (!result) {
       return NextResponse.json(
         { error: "Sales Return not found" },

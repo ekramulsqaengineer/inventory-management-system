@@ -4,6 +4,7 @@ import { LoginSchema, RegisterSchema, ChangePasswordSchema, ForgotPasswordSchema
 import { authService } from "@/services/database.service";
 import { jsonError } from "@/lib/api-helpers";
 import { Role } from "@/lib/types";
+import { resolveEffectivePermissions } from "@/lib/permissions";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
@@ -50,15 +51,58 @@ export async function POST(request: Request) {
       let user;
       try {
         user = await authService.login(email, password);
-      } catch (error: any) {
-        const deactivated = error?.message === "Account is deactivated";
+      } catch (error: unknown) {
+        const err = (error ?? {}) as { authCategory?: unknown; cause?: unknown; name?: unknown; code?: unknown };
+        const category =
+          err.authCategory === "USER_NOT_FOUND" ||
+          err.authCategory === "PASSWORD_MISMATCH" ||
+          err.authCategory === "DEACTIVATED" ||
+          err.authCategory === "UNEXPECTED"
+            ? err.authCategory
+            : "UNEXPECTED";
+
+        if (category === "UNEXPECTED") {
+          const source = err.cause && typeof err.cause === "object" ? (err.cause as { name?: unknown; code?: unknown }) : err;
+          const errorName = typeof source?.name === "string" && /^[A-Za-z0-9_]+$/.test(source.name) ? source.name : undefined;
+          const rawCode = source?.code;
+          const pgCode =
+            typeof rawCode === "string" && /^[A-Za-z0-9_]+$/.test(rawCode) && rawCode.length <= 10
+              ? rawCode
+              : typeof rawCode === "number" && Number.isFinite(rawCode)
+                ? rawCode
+                : undefined;
+          console.error("[auth.login]", { category, ...(errorName ? { errorName } : {}), ...(pgCode !== undefined ? { pgCode } : {}) });
+        } else {
+          console.error("[auth.login]", { category });
+        }
+
+        const deactivated = category === "DEACTIVATED";
         return NextResponse.json(
           { error: deactivated ? "This account has been deactivated." : "Invalid email or password" },
           { status: deactivated ? 403 : 401 }
         );
       }
 
-      const token = createSessionToken(user);
+      let permissions: string[] = [];
+      let permissionVersion = 0;
+      try {
+        const snapshot = await authService.getAuthorizationSnapshot(user.id);
+        if (snapshot) {
+          permissionVersion = snapshot.permissionVersion;
+          const effective = resolveEffectivePermissions({
+            role: snapshot.role,
+            rolePermissions: snapshot.rolePermissions,
+            overrides: snapshot.overrides,
+          });
+          permissions = Array.from(effective);
+        } else {
+          permissions = await authService.getPermissionsForRole(user.role);
+        }
+      } catch {
+        // Fall back to baseline permissions in session verification when DB rows are unavailable.
+        permissions = [];
+      }
+      const token = createSessionToken(user, permissions, permissionVersion);
       const response = NextResponse.json({
         success: true,
         user: {
@@ -66,6 +110,7 @@ export async function POST(request: Request) {
           name: user.name,
           email: user.email,
           role: user.role,
+          permissionVersion,
         },
       });
       response.cookies.set(buildSessionCookie(token));
@@ -182,10 +227,49 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const action = searchParams.get("action");
 
+    if (action === "me" || action === "session") {
+      const session = await getSession();
+      if (!session) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const snapshot = await authService.getAuthorizationSnapshot(session.sub);
+      if (!snapshot || !snapshot.isActive) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const tokenPv = typeof session.pv === "number" ? session.pv : 0;
+      if (tokenPv !== snapshot.permissionVersion) {
+        return NextResponse.json({ error: "Session expired. Please sign in again.", code: "SESSION_STALE" }, { status: 401 });
+      }
+      const effectivePerms = Array.from(
+        resolveEffectivePermissions({
+          role: snapshot.role,
+          rolePermissions: snapshot.rolePermissions,
+          overrides: snapshot.overrides,
+        })
+      );
+      return NextResponse.json({
+        success: true,
+        user: {
+          id: session.sub,
+          role: snapshot.role,
+          permissionVersion: snapshot.permissionVersion,
+          permissions: effectivePerms,
+        },
+      });
+    }
+
     if (action === "profile") {
       const session = await getSession();
       if (!session) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const snapshot = await authService.getAuthorizationSnapshot(session.sub);
+      if (!snapshot || !snapshot.isActive) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      const tokenPv = typeof session.pv === "number" ? session.pv : 0;
+      if (tokenPv !== snapshot.permissionVersion) {
+        return NextResponse.json({ error: "Session expired. Please sign in again.", code: "SESSION_STALE" }, { status: 401 });
       }
       const userId = searchParams.get("userId");
       if (!userId) {
@@ -195,7 +279,7 @@ export async function GET(request: Request) {
         );
       }
       // Profiles are visible to their owner and to admins only
-      if (userId !== session.sub && !isAdminRole(session.role)) {
+      if (userId !== session.sub && !isAdminRole(snapshot.role)) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
 

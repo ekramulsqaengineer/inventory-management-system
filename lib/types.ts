@@ -69,7 +69,9 @@ export const Permission = z.enum([
   "STOCK_TRANSFER_VIEW",
   "STOCK_TRANSFER_CREATE",
   "STOCK_TRANSFER_APPROVE",
+  "STOCK_TRANSFER_DISPATCH",
   "STOCK_TRANSFER_RECEIVE",
+  "STOCK_TRANSFER_RETURN",
   "REPORT_VIEW",
   "REPORT_EXPORT",
   "NOTIFICATION_VIEW",
@@ -113,9 +115,11 @@ export enum TransferStatus {
   PENDING = "Pending",
   APPROVED = "Approved",
   IN_TRANSIT = "InTransit",
+  PARTIALLY_RECEIVED = "PartiallyReceived",
   RECEIVED = "Received",
   REJECTED = "Rejected",
   CANCELLED = "Cancelled",
+  LEGACY_RECONCILIATION_REQUIRED = "LegacyReconciliationRequired",
 }
 
 export enum AdjustmentType {
@@ -573,21 +577,51 @@ export type GRNFormValues = z.infer<typeof GoodsReceivedNoteSchema>;
 
 // ============ STOCK TRANSFER ============
 
+export interface StockTransferMovement {
+  id: string;
+  transferId: string;
+  transferItemId: string;
+  productId: string;
+  sourceWarehouseId: string;
+  destinationWarehouseId: string;
+  movementType: "DISPATCH" | "RECEIVE" | "RETURN";
+  quantity: number;
+  reason: string | null;
+  referenceId: string | null;
+  referenceType: string | null;
+  actorUserId: string;
+  occurredAt: Date;
+  createdAt: Date;
+}
+
 export interface StockTransfer {
   id: string;
   transferNumber: string;
   sourceWarehouseId: string;
   destinationWarehouseId: string;
-  status: TransferStatus;
+  status: TransferStatus | string;
   transferDate: Date;
   expectedDeliveryDate: Date | null;
   actualDeliveryDate: Date | null;
   notes: string | null;
+  approvedAt?: Date | null;
+  approvedBy?: string | null;
+  dispatchedAt?: Date | null;
+  dispatchedBy?: string | null;
+  receivedCompletedAt?: Date | null;
+  receivedCompletedBy?: string | null;
+  cancelledAt?: Date | null;
+  cancelledBy?: string | null;
+  rejectedAt?: Date | null;
+  rejectedBy?: string | null;
+  legacyReconciliationRequired?: boolean;
+  legacyReconciliationNote?: string | null;
   createdAt: Date;
   updatedAt: Date;
   sourceWarehouse: Warehouse;
   destinationWarehouse: Warehouse;
   items: StockTransferItem[];
+  movements?: StockTransferMovement[];
 }
 
 export interface StockTransferItem {
@@ -596,7 +630,11 @@ export interface StockTransferItem {
   productId: string;
   product: Product;
   quantity: number;
-  quantityTransferred: number;
+  quantityTransferred: number; // legacy
+  dispatchedQuantity: number;
+  receivedQuantity: number;
+  returnedQuantity: number;
+  inTransitQuantity?: number;
   unitPrice: number;
   totalAmount: number;
 }
@@ -606,7 +644,7 @@ export const StockTransferSchema = z.object({
   transferNumber: z.string().min(1).max(100),
   sourceWarehouseId: z.string().uuid(),
   destinationWarehouseId: z.string().uuid(),
-  status: z.enum(["Draft", "Pending", "Approved", "InTransit", "Received", "Rejected", "Cancelled"]),
+  status: z.enum(["Draft", "Pending", "Approved", "InTransit", "PartiallyReceived", "Received", "Rejected", "Cancelled", "LegacyReconciliationRequired"]),
   transferDate: z.date(),
   expectedDeliveryDate: z.date().nullable(),
   actualDeliveryDate: z.date().nullable(),
@@ -618,9 +656,12 @@ export const StockTransferSchema = z.object({
       id: z.string().uuid(),
       transferId: z.string().uuid(),
       productId: z.string().uuid(),
-      quantity: z.number().int().positive(),
-      quantityTransferred: z.number().int().default(0),
-      unitPrice: z.number().positive(),
+      quantity: z.number().positive(),
+      quantityTransferred: z.number().default(0),
+      dispatchedQuantity: z.number().default(0),
+      receivedQuantity: z.number().default(0),
+      returnedQuantity: z.number().default(0),
+      unitPrice: z.number().min(0),
       totalAmount: z.number(),
     })
   ),

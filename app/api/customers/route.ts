@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { CustomerFormSchema } from "@/lib/validations";
 import { customerService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const customers = await customerService.getAll();
     return NextResponse.json({
       success: true,
@@ -18,6 +21,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = CustomerFormSchema.safeParse(body);
@@ -28,7 +34,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const customer = await customerService.create(result.data);
+    const customer = await customerService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

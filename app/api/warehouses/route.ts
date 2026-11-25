@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { WarehouseFormSchema } from "@/lib/validations";
 import { warehouseService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const warehouses = await warehouseService.getAll();
     return NextResponse.json({
       success: true,
@@ -18,6 +21,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     
     const result = WarehouseFormSchema.safeParse(body);
@@ -28,7 +34,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const warehouse = await warehouseService.create(result.data);
+    const warehouse = await warehouseService.create(result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,

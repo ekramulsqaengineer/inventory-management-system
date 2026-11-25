@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { BatchExpiryFormSchema } from "@/lib/validations";
 import { batchExpiryService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const item = await batchExpiryService.getById(id);
     if (!item) {
       return NextResponse.json(
@@ -24,8 +27,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const body = await request.json();
     
     const result = BatchExpiryFormSchema.safeParse(body);
@@ -36,7 +42,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       );
     }
 
-    const item = await batchExpiryService.update(id, result.data);
+    const item = await batchExpiryService.update(id, result.data, auth.actorUserId);
     
     return NextResponse.json({
       success: true,
@@ -49,9 +55,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
-    const result = await batchExpiryService.delete(id);
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
+    const result = await batchExpiryService.delete(id, auth.actorUserId);
     if (!result) {
       return NextResponse.json(
         { error: "Batch/Expiry item not found" },

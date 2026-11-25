@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { PurchaseOrderFormSchema, PurchaseItemFormSchema } from "@/lib/validations";
 import { purchaseOrderService } from "@/services/database.service";
-import { jsonError, parseId } from "@/lib/api-helpers";
+import { jsonError, parseId, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const po = await purchaseOrderService.getById(id);
     if (!po) {
@@ -29,6 +32,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const body = await request.json();
     const result = PurchaseOrderUpdateSchema.safeParse(body);
@@ -39,7 +45,7 @@ export async function PUT(
       );
     }
 
-    const po = await purchaseOrderService.update(id, result.data);
+    const po = await purchaseOrderService.update(id, result.data, auth.actorUserId);
     if (!po) {
       return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
     }
@@ -55,13 +61,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const validId = parseId(id);
     if (!validId) {
       return NextResponse.json({ error: "Invalid purchase order id" }, { status: 400 });
     }
 
-    const deleted = await purchaseOrderService.delete(validId);
+    const deleted = await purchaseOrderService.delete(validId, auth.actorUserId);
     if (!deleted) {
       return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
     }

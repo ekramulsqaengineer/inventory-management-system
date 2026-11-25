@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { StockAdjustmentFormSchema } from "@/lib/validations";
 import { stockAdjustmentService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get("productId");
     const warehouseId = searchParams.get("warehouseId");
@@ -31,8 +34,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = StockAdjustmentFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -41,8 +47,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const adjustment = await stockAdjustmentService.create(result.data);
-    
+    const adjustment = await stockAdjustmentService.create(result.data, auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       adjustment,

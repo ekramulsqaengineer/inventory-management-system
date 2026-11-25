@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { UnitFormSchema } from "@/lib/validations";
 import { unitService } from "@/services/database.service";
-import { jsonError, parseId } from "@/lib/api-helpers";
+import { jsonError, parseId, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(
   request: Request,
@@ -25,6 +25,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const body = await request.json();
     const result = UnitFormSchema.safeParse(body);
@@ -35,7 +38,7 @@ export async function PUT(
       );
     }
 
-    const record = await unitService.update(id, result.data);
+    const record = await unitService.update(id, result.data, auth.actorUserId);
     if (!record) {
       return NextResponse.json({ error: "Unit not found" }, { status: 404 });
     }
@@ -51,13 +54,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { id } = await params;
     const validId = parseId(id);
     if (!validId) {
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
     }
 
-    const deleted = await unitService.delete(validId);
+    const deleted = await unitService.delete(validId, auth.actorUserId);
     if (!deleted) {
       return NextResponse.json({ error: "Unit not found" }, { status: 404 });
     }

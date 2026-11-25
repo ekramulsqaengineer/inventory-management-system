@@ -1,6 +1,5 @@
-import { cookies } from "next/headers";
 import { getStore } from "@netlify/blobs";
-import { verifySessionToken, SESSION_COOKIE } from "@/lib/session";
+import { requireAuthAndPermission } from "@/lib/api-helpers";
 import {
   COMPANY_LOGO_STORE,
   LOGO_KEY_PATTERN,
@@ -18,14 +17,11 @@ const FALLBACK_CONTENT_TYPE = "application/octet-stream";
  * - Content type comes from blob metadata, never from the request.
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ key: string }> }
 ) {
-  const cookieStore = await cookies();
-  const session = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
-  if (!session) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireAuthAndPermission(request);
+  if (!auth.ok) return auth.response;
 
   const { key } = await params;
   if (!LOGO_KEY_PATTERN.test(key)) {

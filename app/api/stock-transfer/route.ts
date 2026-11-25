@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { StockTransferFormSchema, StockTransferItemFormSchema } from "@/lib/validations";
 import { stockTransferService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
     const sourceWarehouseId = searchParams.get("sourceWarehouseId");
@@ -29,8 +32,18 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
+    if (body?.status && !["Draft", "Pending"].includes(String(body.status))) {
+      return NextResponse.json(
+        { error: "Client-supplied lifecycle status is not allowed. Transfers are created as Draft or Pending only." },
+        { status: 400 }
+      );
+    }
+
     const result = StockTransferFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -50,8 +63,8 @@ export async function POST(request: Request) {
       }
     }
 
-    const transfer = await stockTransferService.create(result.data, items);
-    
+    const transfer = await stockTransferService.create(result.data, items, auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       transfer,

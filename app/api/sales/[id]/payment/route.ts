@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { SalePaymentSchema } from "@/lib/validations";
 import { salesOrderService } from "@/services/database.service";
-import { jsonError, parseId } from "@/lib/api-helpers";
+import { jsonError, parseId, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const validId = parseId(id);
-  if (!validId) {
-    return NextResponse.json({ error: "Invalid sale id" }, { status: 400 });
-  }
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
+    const validId = parseId(id);
+    if (!validId) {
+      return NextResponse.json({ error: "Invalid sale id" }, { status: 400 });
+    }
+
     const body = await request.json();
     const result = SalePaymentSchema.safeParse(body);
     if (!result.success) {
@@ -23,7 +27,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       validId,
       result.data.amount,
       result.data.method,
-      result.data.notes ?? null
+      result.data.notes ?? null,
+      auth.actorUserId
     );
     if (!salesOrder) {
       return NextResponse.json({ error: "Sale not found" }, { status: 404 });

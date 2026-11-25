@@ -90,7 +90,9 @@ enum Permission {
   STOCK_TRANSFER_VIEW
   STOCK_TRANSFER_CREATE
   STOCK_TRANSFER_APPROVE
+  STOCK_TRANSFER_DISPATCH
   STOCK_TRANSFER_RECEIVE
+  STOCK_TRANSFER_RETURN
   // Report permissions
   REPORT_VIEW
   REPORT_EXPORT
@@ -102,19 +104,30 @@ enum Permission {
   SETTINGS_EDIT
 }
 
+// Explicit user permission override effect. INHERIT is represented by absence of an override row.
+enum PermissionEffect {
+  ALLOW
+  DENY
+
+  @@map("permission_effect_enum")
+}
+
 // User model
 model User {
-  id                        String            @id @default(uuid())
-  name                      String?
-  email                     String            @unique
-  emailVerified             DateTime?
-  password                  String
-  role                      Role              @default(STAFF)
-  isActive                  Boolean           @default(true)
-  lastLogin                 DateTime?
-  createdAt                 DateTime          @default(now())
-  updatedAt                 DateTime          @updatedAt
-  auditLogs                 AuditLog[]
+  id                         String                   @id @default(uuid())
+  name                       String?
+  email                      String                   @unique
+  emailVerified              DateTime?
+  password                   String
+  role                       Role                     @default(STAFF)
+  isActive                   Boolean                  @default(true)
+  lastLogin                  DateTime?
+  permissionVersion          Int                      @default(0) @map("permission_version")
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @updatedAt
+  auditLogs                  AuditLog[]
+  permissionOverrides        UserPermissionOverride[] @relation("UserPermissionOverrides")
+  createdPermissionOverrides UserPermissionOverride[] @relation("UserPermissionOverrideCreatedBy")
 }
 
 // Role model
@@ -138,6 +151,27 @@ model RolePermission {
 
   @@id([roleId, permission])
   @@map("RolePermission")
+}
+
+// User-specific permission overrides. INHERIT is represented by absence of a row.
+// Effective precedence: DENY > ALLOW > ROLE. Additive feature model (not migration-applied).
+model UserPermissionOverride {
+  id        String           @id @default(uuid())
+  userId    String           @map("user_id")
+  permission Permission
+  effect    PermissionEffect
+  reason    String
+  createdBy String?          @map("created_by")
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  user    User  @relation("UserPermissionOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  creator User? @relation("UserPermissionOverrideCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@unique([userId, permission])
+  @@index([userId])
+  @@index([createdBy])
+  @@map("UserPermissionOverride")
 }
 
 // AuditLog model
@@ -410,16 +444,29 @@ model StockTransfer {
   transferNumber            String            @unique
   sourceWarehouseId         String
   destinationWarehouseId    String
-  status                    String            @default("Draft") // Draft, Pending, Approved, InTransit, Received, Rejected, Cancelled
+  status                    String            @default("Draft") // Draft, Pending, Approved, InTransit, PartiallyReceived, Received, Rejected, Cancelled, LegacyReconciliationRequired
   transferDate              DateTime          @default(now())
   expectedDeliveryDate      DateTime?
   actualDeliveryDate        DateTime?
   notes                     String?
+  approvedAt                DateTime?
+  approvedBy                String?
+  dispatchedAt              DateTime?
+  dispatchedBy              String?
+  receivedCompletedAt       DateTime?
+  receivedCompletedBy       String?
+  cancelledAt               DateTime?
+  cancelledBy               String?
+  rejectedAt                DateTime?
+  rejectedBy                String?
+  legacyReconciliationRequired Boolean        @default(false)
+  legacyReconciliationNote  String?
   createdAt                 DateTime          @default(now())
   updatedAt                 DateTime          @updatedAt
-  sourceWarehouse       Warehouse         @relation(fields: [sourceWarehouseId], references: [id])
-  destinationWarehouse  Warehouse         @relation(fields: [destinationWarehouseId], references: [id])
+  sourceWarehouse           Warehouse         @relation(fields: [sourceWarehouseId], references: [id])
+  destinationWarehouse      Warehouse         @relation(fields: [destinationWarehouseId], references: [id])
   items                     StockTransferItem[]
+  movements                 StockTransferMovement[]
 }
 
 // StockTransferItem model
@@ -428,13 +475,48 @@ model StockTransferItem {
   transferId                String
   productId                 String
   product                 Product           @relation(fields: [productId], references: [id])
-  quantity                  Float
-  quantityTransferred       Float             @default(0) // Quantity actually transferred
+  quantity                  Float             // Requested quantity
+  quantityTransferred       Float             @default(0) // Legacy field: previously transferred quantity; kept for compatibility
+  dispatchedQuantity        Float             @default(0)
+  receivedQuantity          Float             @default(0)
+  returnedQuantity          Float             @default(0)
   unitPrice                 Float
   totalAmount               Float
   createdAt                 DateTime          @default(now())
   updatedAt                 DateTime          @updatedAt
+  transfer                  StockTransfer     @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  movements                 StockTransferMovement[]
+
+  @@index([transferId])
+  @@index([productId])
 }
+
+// Immutable Stock Transfer lifecycle movement history (DISPATCH/RECEIVE/RETURN)
+model StockTransferMovement {
+  id                     String   @id @default(uuid())
+  transferId             String
+  transferItemId         String
+  productId              String
+  sourceWarehouseId      String
+  destinationWarehouseId String
+  movementType           String   // DISPATCH, RECEIVE, RETURN
+  quantity               Float
+  reason                 String?
+  referenceId            String?
+  referenceType          String?
+  actorUserId            String
+  occurredAt             DateTime @default(now())
+  createdAt              DateTime @default(now())
+
+  transfer     StockTransfer     @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  transferItem StockTransferItem @relation(fields: [transferItemId], references: [id], onDelete: Restrict)
+
+  @@index([transferId])
+  @@index([transferItemId])
+  @@index([productId])
+  @@index([actorUserId])
+  @@index([occurredAt])
+} 
 
 // StockAdjustment model
 model StockAdjustment {

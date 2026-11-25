@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { SalesOrderFormSchema } from "@/lib/validations";
 import { salesOrderService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const salesOrder = await salesOrderService.getById(id);
     if (!salesOrder) {
       return NextResponse.json(
@@ -24,10 +27,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
     const body = await request.json();
-    
+
     const result = SalesOrderFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -36,8 +42,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       );
     }
 
-    const salesOrder = await salesOrderService.update(id, result.data, body.items || []);
-    
+    const salesOrder = await salesOrderService.update(id, result.data, body.items || [], auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       salesOrder,
@@ -49,9 +55,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-    const { id } = await params;
   try {
-    const result = await salesOrderService.delete(id);
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
+    const { id } = await params;
+    const result = await salesOrderService.delete(id, auth.actorUserId);
     if (!result) {
       return NextResponse.json(
         { error: "Sales Order not found" },

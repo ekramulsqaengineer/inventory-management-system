@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { 
-  PaymentFormSchema, PaymentSearchSchema 
-} from "@/lib/validations";
+import { PaymentFormSchema, PaymentSearchSchema } from "@/lib/validations";
 import { paymentService } from "@/services/database.service";
-import { jsonError } from "@/lib/api-helpers";
+import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const query = searchParams.get("query");
     const type = searchParams.get("type"); // "supplier" or "customer"
@@ -43,8 +44,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthAndPermission(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
-    
+
     const result = PaymentFormSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json(
@@ -53,8 +57,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const payment = await paymentService.create(result.data);
-    
+    const payment = await paymentService.create(result.data, auth.actorUserId);
+
     return NextResponse.json({
       success: true,
       payment,
