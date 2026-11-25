@@ -52,12 +52,6 @@ interface PermRow {
   reason?: string;
 }
 
-function formatDate(value: unknown): string {
-  if (value == null || value === "") return "—";
-  const date = new Date(value as string | number | Date);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
-}
-
 export default function UsersPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
@@ -191,7 +185,7 @@ export default function UsersPage() {
     }
     setBusy(true);
     try {
-      if (isEdit) {
+      if (editingUser) {
         const response = await fetch(`/api/UserRole/${editingUser.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -487,7 +481,7 @@ export default function UsersPage() {
                       <td className="font-medium text-gray-900">{user.name || "—"}</td>
                       <td>{user.email}</td>
                       <td><span className="font-mono text-xs">{user.role}</span></td>
-                      <td>{formatDate(user.lastLogin)}</td>
+                      <td>—</td>
                       <td><StatusPill value={user.isActive} /></td>
                       <td>
                         <div className="flex items-center justify-end gap-1">
