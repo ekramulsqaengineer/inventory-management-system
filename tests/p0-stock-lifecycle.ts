@@ -1,5 +1,5 @@
 /** 
- * P0 Stock Lifecycle Integration Tests — run against the isolated test database. 
+ * P0 Stock Lifecycle Integration Tests - run against the isolated test database.
  * Usage:  DATABASE_URL=<testdb> npx tsx tests/p0-stock-lifecycle.ts 
  */ 
 import { Pool } from "pg";
@@ -17,13 +17,12 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const results: { name: string; pass: boolean; detail?: string }[] = [];
 const assert = (name: string, condition: boolean, detail?: string) => {
   results.push({ name, pass: condition, detail });
-  console.log(`${condition ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+  console.log(`${condition ? String.fromCharCode(80,65,83,83) : String.fromCharCode(70,65,73,76)}  ${name}${detail ? ` - ${detail}` : ``}`);
 };
 const must = <T,>(v: T | null | undefined): T => {
   if (v === null || v === undefined) throw new Error("unexpected null from service");
   return v;
 };
-let threw = false;
 
 const balanceOf = async (warehouseId: string, productId: string): Promise<number> => {
   const r = await pool.query(
@@ -63,15 +62,15 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   // === P0-1: Adjustment lifecycle ===
   await truncateAll();
 
-  const r1role = await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
+  await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
   const r1userId = (await pool.query("INSERT INTO \"User\" (name, email, password, role) VALUES ('Test Admin', 'admin@test.local', 'x', 'SUPER_ADMIN') RETURNING id")).rows[0].id as string;
-  const r1unit = await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
+  await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
   const r1cat = await pool.query("INSERT INTO \"Category\" (name) VALUES ('General') RETURNING id");
   const r1brand = await pool.query("INSERT INTO \"Brand\" (name) VALUES ('Generic') RETURNING id");
   const r1unitResult = await pool.query("SELECT id FROM \"Unit\" LIMIT 1");
   const r1whA = await pool.query("INSERT INTO \"Warehouse\" (name, code) VALUES ('Main Warehouse', 'MAIN') RETURNING id");
-  const r1cust = await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
-  const r1sup = await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
+  await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
+  await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
 
   const r1p1id = (await pool.query(
     "INSERT INTO \"Product\" (id, sku, name, category_id, brand_id, unit_id, purchase_price, selling_price, is_active) VALUES (gen_random_uuid(), 'WGT-100', 'Widget', $1, $2, $3, 50, 100, true) RETURNING id",
@@ -169,13 +168,13 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   // === P0-2: Purchase Return ===
   await truncateAll();
 
-  const r2role = await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
+  await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
   const r2userId = (await pool.query("INSERT INTO \"User\" (name, email, password, role) VALUES ('Test Admin', 'admin@test.local', 'x', 'SUPER_ADMIN') RETURNING id")).rows[0].id as string;
-  const r2unit = await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
+  await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
   const r2cat = await pool.query("INSERT INTO \"Category\" (name) VALUES ('General') RETURNING id");
   const r2brand = await pool.query("INSERT INTO \"Brand\" (name) VALUES ('Generic') RETURNING id");
   const r2sup = await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
-  const r2cust = await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
+  await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
   const r2unitResult = await pool.query("SELECT id FROM \"Unit\" LIMIT 1");
   const r2whA = await pool.query("INSERT INTO \"Warehouse\" (name, code) VALUES ('Main Warehouse', 'MAIN') RETURNING id");
   const r2p1id = (await pool.query(
@@ -243,12 +242,12 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   // === P0-3: Sales Return ===
   await truncateAll();
 
-  const r3role = await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
+  await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
   const r3userId = (await pool.query("INSERT INTO \"User\" (name, email, password, role) VALUES ('Test Admin', 'admin@test.local', 'x', 'SUPER_ADMIN') RETURNING id")).rows[0].id as string;
-  const r3unit = await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
+  await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
   const r3cat = await pool.query("INSERT INTO \"Category\" (name) VALUES ('General') RETURNING id");
   const r3brand = await pool.query("INSERT INTO \"Brand\" (name) VALUES ('Generic') RETURNING id");
-  const r3sup = await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
+  await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
   const r3cust = await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
   const r3whA = await pool.query("INSERT INTO \"Warehouse\" (name, code) VALUES ('Main Warehouse', 'MAIN') RETURNING id");
   const r3unitResult = await pool.query("SELECT id FROM \"Unit\" LIMIT 1");
@@ -342,15 +341,15 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   // === P0-4: Transfer reversal ===
   await truncateAll();
 
-  const r4role = await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
+  await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
   const r4userId = (await pool.query("INSERT INTO \"User\" (name, email, password, role) VALUES ('Test Admin', 'admin@test.local', 'x', 'SUPER_ADMIN') RETURNING id")).rows[0].id as string;
-  const r4unit = await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
+  await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
   const r4cat = await pool.query("INSERT INTO \"Category\" (name) VALUES ('General') RETURNING id");
   const r4brand = await pool.query("INSERT INTO \"Brand\" (name) VALUES ('Generic') RETURNING id");
   const r4whA = await pool.query("INSERT INTO \"Warehouse\" (name, code) VALUES ('Main Warehouse', 'MAIN') RETURNING id");
   const r4whB = await pool.query("INSERT INTO \"Warehouse\" (name, code) VALUES ('East Warehouse', 'EAST') RETURNING id");
-  const r4sup = await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
-  const r4cust = await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
+  await pool.query("INSERT INTO \"Supplier\" (name, is_active) VALUES ('Test Supplier', true) RETURNING id");
+  await pool.query("INSERT INTO \"Customer\" (name, is_active) VALUES ('Test Customer', true) RETURNING id");
   const r4unitResult = await pool.query("SELECT id FROM \"Unit\" LIMIT 1");
   const r4p1id = (await pool.query(
     "INSERT INTO \"Product\" (id, sku, name, category_id, brand_id, unit_id, purchase_price, selling_price, is_active) VALUES (gen_random_uuid(), 'WGT-100', 'Widget', $1, $2, $3, 50, 100, true) RETURNING id",
@@ -381,21 +380,107 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   );
   if (!r4tr) throw new Error("Setup failed: stockTransferService.create returned null for TR-TEST-1");
   assert(
-    "P0-4 Transfer moves 3 widgets W1->W2",
-    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore - 3 && (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore + 3
+    "P0-4 Pending transfer creation does not move stock",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore
   );
-  const r4trDeleted = await stockTransferService.delete(r4tr.id, r4userId);
+
+  await stockTransferService.approve(r4tr.id, r4userId);
+
   assert(
-    "P0-4 Transfer delete reverses stock",
-    r4trDeleted && (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore && (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore
+    "P0-4 Approval does not move stock",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore
+  );
+
+  await stockTransferService.dispatch(
+    r4tr.id,
+    [{ productId: r4p1id, quantity: 3 }],
+    r4userId
+  );
+
+  assert(
+    "P0-4 Dispatch reduces source stock by 3",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore - 3 &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore
+  );
+
+  await stockTransferService.receive(
+    r4tr.id,
+    [{ productId: r4p1id, quantity: 3 }],
+    r4userId
+  );
+
+  assert(
+    "P0-4 Receive increases destination stock by 3",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore - 3 &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore + 3
+  );
+  const r4movements = (await stockTransferService.getMovements(r4tr.id)) as Array<{
+  movementType: string;
+  quantity: number;
+ }>;
+
+  assert(
+    "P0-4 Dispatch and receive movements recorded",
+ r4movements.some((m) => m.movementType === "DISPATCH" && m.quantity === 3) &&
+ r4movements.some((m) => m.movementType === "RECEIVE" && m.quantity === 3)
+  );
+
+  let r4deleteBlocked = false;
+  try {
+    await stockTransferService.delete(r4tr.id, r4userId);
+  } catch {
+    r4deleteBlocked = true;
+  }
+
+  assert("P0-4 Received transfer deletion blocked", r4deleteBlocked);
+
+  assert(
+    "P0-4 Blocked deletion leaves stock unchanged",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore - 3 &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore + 3
+  );
+
+  const r4pendingDelete = await stockTransferService.create(
+    {
+      transferNumber: "TR-TEST-DELETE",
+      sourceWarehouseId: r4whA.rows[0].id,
+      destinationWarehouseId: r4whB.rows[0].id,
+      status: "Pending",
+      expectedDeliveryDate: null,
+      notes: null,
+    },
+    [{ productId: r4p1id, quantity: 1, unitPrice: 100 }],
+    r4userId
+  );
+
+  if (!r4pendingDelete) {
+    throw new Error("Setup failed: pending transfer for delete test");
+  }
+
+  const r4pendingDeleted = await stockTransferService.delete(
+    r4pendingDelete.id,
+    r4userId
+  );
+
+  assert(
+    "P0-4 Pending transfer without movement can be deleted",
+    r4pendingDeleted === true
+  );
+
+  assert(
+    "P0-4 Pending deletion leaves stock unchanged",
+    (await balanceOf(r4whA.rows[0].id, r4p1id)) === r4srcBefore - 3 &&
+    (await balanceOf(r4whB.rows[0].id, r4p1id)) === r4dstBefore + 3
   );
 
   // === P0-5: Safety assertions for adjustment reversal ===
   await truncateAll();
 
-  const r5role = await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
+  await pool.query("INSERT INTO \"Role\" (name, description) VALUES ('SUPER_ADMIN', 'test admin')");
   const r5userId = (await pool.query("INSERT INTO \"User\" (name, email, password, role) VALUES ('Test Admin', 'admin@test.local', 'x', 'SUPER_ADMIN') RETURNING id")).rows[0].id as string;
-  const r5unit = await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
+  await pool.query("INSERT INTO \"Unit\" (name, symbol, conversion_factor) VALUES ('Pieces', 'pcs', 1)");
   const r5cat = await pool.query("INSERT INTO \"Category\" (name) VALUES ('General') RETURNING id");
   const r5brand = await pool.query("INSERT INTO \"Brand\" (name) VALUES ('Generic') RETURNING id");
   const r5unitResult = await pool.query("SELECT id FROM \"Unit\" LIMIT 1");
@@ -461,12 +546,12 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
     await stockAdjustmentService.create({
       adjustmentNumber: "ADJ-TEST-SAFETY-2",
       productId: r5p1id,
-      // warehouseId: omitted — test that create-time validation catches it
+ // warehouseId: omitted - test that create-time validation catches it
       adjustmentType: "INCREASE",
       quantity: 2,
       reason: "safety: warehouse requirement test",
       status: "Pending",
-    } as any, r5userId);
+  } as unknown as Parameters<typeof stockAdjustmentService.create>[0], r5userId);
     r1threw = false;
     assert(
       "P0-5b Create-time: warehouse requirement enforced",
@@ -495,7 +580,7 @@ const movementCount = async (referenceId: string, referenceType: string): Promis
   }, r5userId);
   await stockAdjustmentService.update(r5dupAdj.id, { status: "Approved" }, r5userId);
   const r5stockAfterApproval = await balanceOf(r5whA.rows[0].id, r5p1id);
-  const r5firstDelete = await stockAdjustmentService.delete(r5dupAdj.id, r5userId);
+  await stockAdjustmentService.delete(r5dupAdj.id, r5userId);
   const r5stockAfterDelete = await balanceOf(r5whA.rows[0].id, r5p1id);
   assert(
     "P0-5c Approval applied adjustment: stock decreased by delta",

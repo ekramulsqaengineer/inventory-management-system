@@ -1684,8 +1684,8 @@ export const warehouseService = {
 
   async delete(id: string, actorUserId: string): Promise<boolean> {
     if (!actorUserId) throw new DatabaseError("A valid user is required for this operation.");
+    // Refuse if the warehouse still holds stock - never lose track of inventory.
     return await withTransaction(async (client) => {
-      // Refuse if the warehouse still holds stock — never lose track of inventory.
       const stockCheck = await client.query(
         'SELECT COALESCE(SUM(total_stock), 0) AS stock FROM "StockBalance" WHERE warehouse_id = $1',
         [id]
@@ -3054,7 +3054,23 @@ export const stockTransferService = {
       const inTransit = Math.max(0, Number(t.dispatched) - Number(t.received) - Number(t.returned));
       const nextStatus = inTransit <= 1e-9 ? "Received" : "PartiallyReceived";
       await client.query(
-        `UPDATE "StockTransfer" SET status = $2, actual_delivery_date = CASE WHEN $2='Received' THEN NOW() ELSE actual_delivery_date END, received_completed_at = CASE WHEN $2='Received' THEN NOW() ELSE received_completed_at END, received_completed_by = CASE WHEN $2='Received' THEN $3 ELSE received_completed_by END, updated_at = NOW() WHERE id = $1`,
+       `UPDATE "StockTransfer"
+ SET status = $2::transfer_status_enum,
+     actual_delivery_date = CASE
+       WHEN $2::transfer_status_enum = 'Received'::transfer_status_enum
+       THEN NOW() ELSE actual_delivery_date
+     END,
+     received_completed_at = CASE
+       WHEN $2::transfer_status_enum = 'Received'::transfer_status_enum
+       THEN NOW() ELSE received_completed_at
+     END,
+     received_completed_by = CASE
+       WHEN $2::transfer_status_enum = 'Received'::transfer_status_enum
+       THEN $3 ELSE received_completed_by
+     END,
+
+    updated_at = NOW()
+ WHERE id = $1`,
         [id, nextStatus, actorUserId]
       );
       await writeAuditLog(client, {
