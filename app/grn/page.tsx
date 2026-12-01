@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Search, RefreshCw, Plus, Eye, Edit, Trash2, AlertTriangle, ChevronLeft, ChevronRight, Trash,
@@ -11,6 +11,7 @@ import ConfirmDialog from "@/components/crud/ConfirmDialog";
 import Toast, { ToastData } from "@/components/crud/Toast";
 import { StatusPill } from "@/components/layout/ListPage";
 import { formatCurrency } from "@/lib/format";
+import { mapPoItemsToGrnLines } from "@/lib/grn-po";
 
 interface GRNItemRow {
   productId: string;
@@ -70,9 +71,18 @@ export default function GrnPage() {
   const [status, setStatus] = useState<(typeof GRN_STATUSES)[number]>("Complete");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<GRNItemRow[]>([{ ...EMPTY_ITEM }]);
+  const [selectedPoDetail, setSelectedPoDetail] = useState<{ id: string; supplierId?: string | null; items?: unknown[]; [k: string]: unknown } | null>(null);
+  const [poDetailLoading, setPoDetailLoading] = useState(false);
+  const [poDetailError, setPoDetailError] = useState<string | null>(null);
+  const poDetailRequestRef = useRef(0);
+  const poDetailAbortRef = useRef<AbortController | null>(null);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const selectedPo = useMemo(() => pos.find((po) => po.id === poId), [pos, poId]);
+  const activePo = useMemo(
+    () => (selectedPoDetail && selectedPoDetail.id === poId ? selectedPoDetail : null),
+    [selectedPoDetail, poId]
+  );
 
   const showToast = (type: ToastData["type"], message: string) => setToast({ type, message });
 
@@ -132,6 +142,9 @@ export default function GrnPage() {
   }, [query, statusFilter]);
 
   const resetCreateForm = () => {
+    poDetailAbortRef.current?.abort();
+    poDetailAbortRef.current = null;
+    poDetailRequestRef.current += 1;
     setGrnNumber(`GRN-${Date.now()}`);
     setPoId("");
     setSupplierId("");
@@ -139,26 +152,74 @@ export default function GrnPage() {
     setStatus("Complete");
     setNotes("");
     setItems([{ ...EMPTY_ITEM }]);
+    setSelectedPoDetail(null);
+    setPoDetailLoading(false);
+    setPoDetailError(null);
   };
 
-  const loadPoItems = () => {
-    if (!selectedPo) return;
-    setSupplierId(selectedPo.supplierId ?? "");
-    setItems(
-      (selectedPo.items ?? []).map((item: any) => {
-        const remaining = Math.max(0, Number(item.quantity ?? 0) - Number(item.receivedQuantity ?? 0));
-        return {
-          productId: item.productId,
-          quantity: remaining > 0 ? remaining : 1,
-          receivedQuantity: remaining > 0 ? remaining : 0,
-          acceptedQuantity: remaining > 0 ? remaining : 0,
-          damagedQuantity: 0,
-          batchNumber: "",
-          expiryDate: "",
-          unitPrice: Number(item.unitPrice ?? 0),
-        };
-      })
-    );
+  const mapPoDetailItems = useCallback((po: { items?: unknown[] } | null | undefined): GRNItemRow[] => {
+    return mapPoItemsToGrnLines((Array.isArray(po?.items) ? po.items : []) as Parameters<typeof mapPoItemsToGrnLines>[0]);
+  }, []);
+
+  const loadPoDetail = useCallback(async (targetPoId: string) => {
+    if (!targetPoId) return;
+    poDetailAbortRef.current?.abort();
+    const controller = new AbortController();
+    poDetailAbortRef.current = controller;
+    const requestId = ++poDetailRequestRef.current;
+
+    setPoDetailLoading(true);
+    setPoDetailError(null);
+    setSelectedPoDetail(null);
+    setItems([]);
+
+    try {
+      const response = await fetch(`/api/purchase/${encodeURIComponent(targetPoId)}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error || `Failed to load PO details (${response.status})`);
+      const po = result?.po;
+      if (!po || po.id !== targetPoId) throw new Error("Purchase order details could not be loaded.");
+
+      if (poDetailRequestRef.current !== requestId || controller.signal.aborted) return;
+      setSelectedPoDetail(po);
+      setSupplierId(po.supplierId ?? "");
+      const mappedItems = mapPoDetailItems(po);
+      setItems(mappedItems);
+    } catch (err: unknown) {
+      if (controller.signal.aborted || poDetailRequestRef.current !== requestId) return;
+      setSelectedPoDetail(null);
+      setItems([]);
+      const msg = err instanceof Error ? err.message : "Failed to load purchase order details";
+      setPoDetailError(msg);
+    } finally {
+      if (poDetailRequestRef.current === requestId) {
+        setPoDetailLoading(false);
+      }
+    }
+  }, [mapPoDetailItems]);
+
+  const handlePoSelectionChange = (nextPoId: string) => {
+    setPoId(nextPoId);
+    poDetailAbortRef.current?.abort();
+    poDetailAbortRef.current = null;
+    poDetailRequestRef.current += 1;
+
+    if (!nextPoId) {
+      setSelectedPoDetail(null);
+      setPoDetailLoading(false);
+      setPoDetailError(null);
+      setItems([{ ...EMPTY_ITEM }]);
+      return;
+    }
+
+    setSelectedPoDetail(null);
+    setPoDetailError(null);
+    setPoDetailLoading(false);
+    setItems([]);
+    void loadPoDetail(nextPoId);
   };
 
   const setItem = (index: number, patch: Partial<GRNItemRow>) => {
@@ -174,16 +235,19 @@ export default function GrnPage() {
   };
 
   const poItemMap = useMemo(
-    () => new Map<string, any>((selectedPo?.items ?? []).map((item: any) => [item.productId, item])),
-    [selectedPo]
+    () => new Map<string, any>((Array.isArray(activePo?.items) ? activePo.items : []).map((item: any) => [item.productId, item])),
+    [activePo]
   );
 
   const canSubmit =
     grnNumber.trim().length > 0 &&
     supplierId &&
     warehouseId &&
+    !poDetailLoading &&
+    !poDetailError &&
+    (!poId || Boolean(activePo)) &&
     items.length > 0 &&
-    items.every((item, index) => {
+    items.every((item) => {
       if (!item.productId) return false;
       if (!(item.quantity > 0) || !(item.receivedQuantity >= 0) || !(item.acceptedQuantity >= 0)) return false;
       if (item.acceptedQuantity > item.receivedQuantity) return false;
@@ -401,11 +465,11 @@ export default function GrnPage() {
       {showCreate && (
         <Modal
           title="Receive Goods"
-          onClose={() => setShowCreate(false)}
+          onClose={() => { poDetailAbortRef.current?.abort(); poDetailRequestRef.current += 1; setPoDetailLoading(false); setShowCreate(false); }}
           maxWidth="max-w-4xl"
           footer={
             <div className="flex justify-end gap-3">
-              <button type="button" className="btn btn-outline" onClick={() => setShowCreate(false)} disabled={busy}>Cancel</button>
+              <button type="button" className="btn btn-outline" onClick={() => { poDetailAbortRef.current?.abort(); poDetailRequestRef.current += 1; setPoDetailLoading(false); setShowCreate(false); }} disabled={busy}>Cancel</button>
               <button type="button" className="btn btn-primary" onClick={handleCreate} disabled={busy || !canSubmit}>{busy ? "Saving..." : "Post GRN (updates stock)"}</button>
             </div>
           }
@@ -418,16 +482,30 @@ export default function GrnPage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="grn-po">Against PO (optional)</label>
               <div className="flex gap-2">
-                <select id="grn-po" className="input" value={poId} onChange={(e) => { setPoId(e.target.value); }}>
+                <select
+                  id="grn-po"
+                  className="input"
+                  value={poId}
+                  onChange={(e) => handlePoSelectionChange(e.target.value)}
+                  aria-describedby={poDetailError ? "grn-po-error" : undefined}
+                >
                   <option value="">No PO — direct receipt</option>
                   {pos.map((po) => (
                     <option key={po.id} value={po.id}>{po.poNumber} — {po?.supplier?.name || ""} ({po.status})</option>
                   ))}
                 </select>
-                {poId && (
-                  <button type="button" className="btn btn-outline" onClick={loadPoItems}>Load PO items</button>
+                {poId && poDetailError && (
+                  <button type="button" className="btn btn-outline" onClick={() => void loadPoDetail(poId)} disabled={poDetailLoading}>
+                    Retry
+                  </button>
                 )}
               </div>
+              {poDetailLoading && (
+                <p className="text-xs text-gray-500 mt-1" role="status" aria-live="polite">Loading purchase order items...</p>
+              )}
+              {poDetailError && (
+                <p id="grn-po-error" className="text-xs text-red-600 mt-1" role="alert">{poDetailError}</p>
+              )}
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="grn-supplier">Supplier *</label>
@@ -472,57 +550,79 @@ export default function GrnPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, index) => {
-                  const poItem = poItemMap.get(item.productId);
-                  const remaining = poItem ? Number(poItem.quantity ?? 0) - Number(poItem.receivedQuantity ?? 0) : null;
-                  const overReceived = poId && remaining !== null && item.receivedQuantity > remaining;
-                  const overAccepted = item.acceptedQuantity > item.receivedQuantity;
-                  return (
-                    <tr key={index}>
-                      <td>
-                        <select className="input" value={item.productId} onChange={(e) => selectProduct(index, e.target.value)} disabled={!!poId} aria-label={`Product ${index + 1}`}>
-                          <option value="">Select product</option>
-                          {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
-                        </select>
-                        {remaining !== null && <p className="text-xs text-gray-500 mt-1">Remaining on PO: {remaining}</p>}
-                      </td>
-                      <td>
-                        <input type="number" min={1} step="1" className="input" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Ordered quantity" />
-                      </td>
-                      <td>
-                        <input type="number" min={0} step="1" className={`input ${overReceived ? "border-red-500 ring-1 ring-red-500" : ""}`} value={item.receivedQuantity} onChange={(e) => setItem(index, { receivedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Received quantity" />
-                      </td>
-                      <td>
-                        <input type="number" min={0} step="1" className={`input ${overAccepted ? "border-red-500 ring-1 ring-red-500" : ""}`} value={item.acceptedQuantity} onChange={(e) => setItem(index, { acceptedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Accepted quantity" />
-                      </td>
-                      <td>
-                        <input type="number" min={0} step="1" className="input" value={item.damagedQuantity} onChange={(e) => setItem(index, { damagedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Damaged quantity" />
-                      </td>
-                      <td>
-                        <input type="number" min={0} step="0.01" className="input" value={item.unitPrice} onChange={(e) => setItem(index, { unitPrice: parseFloat(e.target.value) || 0 })} aria-label="Unit price" />
-                      </td>
-                      <td>
-                        <input type="text" className="input" value={item.batchNumber} onChange={(e) => setItem(index, { batchNumber: e.target.value })} placeholder="Optional" aria-label="Batch number" />
-                      </td>
-                      <td>
-                        <input type="date" className="input" value={item.expiryDate} onChange={(e) => setItem(index, { expiryDate: e.target.value })} aria-label="Expiry date" />
-                      </td>
-                      <td>
-                        <button type="button" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))} className="btn btn-ghost p-2 text-red-500" aria-label="Remove item" disabled={items.length === 1}>
-                          <Trash className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {poId && poDetailLoading ? (
+                  <tr>
+                    <td colSpan={9} className="text-center text-gray-500 py-6" role="status" aria-live="polite">
+                      Loading purchase order items...
+                    </td>
+                  </tr>
+                ) : poId && poDetailError ? (
+                  <tr>
+                    <td colSpan={9} className="text-center text-red-600 py-6" role="alert">
+                      {poDetailError}
+                    </td>
+                  </tr>
+                ) : poId && activePo && items.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="text-center text-gray-500 py-6">
+                      No receivable items found for this purchase order.
+                    </td>
+                  </tr>
+                ) : (
+                  items.map((item, index) => {
+                    const poItem = poItemMap.get(item.productId);
+                    const remaining = poItem ? Number(poItem.quantity ?? 0) - Number(poItem.receivedQuantity ?? 0) : null;
+                    const overReceived = poId && remaining !== null && item.receivedQuantity > remaining;
+                    const overAccepted = item.acceptedQuantity > item.receivedQuantity;
+                    return (
+                      <tr key={index}>
+                        <td>
+                          <select className="input" value={item.productId} onChange={(e) => selectProduct(index, e.target.value)} disabled={!!poId} aria-label={`Product ${index + 1}`}>
+                            <option value="">Select product</option>
+                            {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
+                          </select>
+                          {remaining !== null && <p className="text-xs text-gray-500 mt-1">Remaining on PO: {remaining}</p>}
+                        </td>
+                        <td>
+                          <input type="number" min={1} step="1" className="input" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Ordered quantity" />
+                        </td>
+                        <td>
+                          <input type="number" min={0} step="1" className={`input ${overReceived ? "border-red-500 ring-1 ring-red-500" : ""}`} value={item.receivedQuantity} onChange={(e) => setItem(index, { receivedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Received quantity" />
+                        </td>
+                        <td>
+                          <input type="number" min={0} step="1" className={`input ${overAccepted ? "border-red-500 ring-1 ring-red-500" : ""}`} value={item.acceptedQuantity} onChange={(e) => setItem(index, { acceptedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Accepted quantity" />
+                        </td>
+                        <td>
+                          <input type="number" min={0} step="1" className="input" value={item.damagedQuantity} onChange={(e) => setItem(index, { damagedQuantity: parseFloat(e.target.value) || 0 })} aria-label="Damaged quantity" />
+                        </td>
+                        <td>
+                          <input type="number" min={0} step="0.01" className="input" value={item.unitPrice} onChange={(e) => setItem(index, { unitPrice: parseFloat(e.target.value) || 0 })} aria-label="Unit price" />
+                        </td>
+                        <td>
+                          <input type="text" className="input" value={item.batchNumber} onChange={(e) => setItem(index, { batchNumber: e.target.value })} placeholder="Optional" aria-label="Batch number" />
+                        </td>
+                        <td>
+                          <input type="date" className="input" value={item.expiryDate} onChange={(e) => setItem(index, { expiryDate: e.target.value })} aria-label="Expiry date" />
+                        </td>
+                        <td>
+                          <button type="button" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))} className="btn btn-ghost p-2 text-red-500" aria-label="Remove item" disabled={items.length === 1 || !!poId}>
+                            <Trash className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
-          <button type="button" onClick={() => setItems((prev) => [...prev, { ...EMPTY_ITEM }])} className="btn btn-outline mt-3">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Add Item
-          </button>
-          {!canSubmit && items.some((i) => i.productId) && (
+          {!poId && (
+            <button type="button" onClick={() => setItems((prev) => [...prev, { ...EMPTY_ITEM }])} className="btn btn-outline mt-3">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add Item
+            </button>
+          )}
+          {!canSubmit && !poDetailLoading && !poDetailError && items.some((i) => i.productId) && (
             <p className="text-xs text-red-600 mt-2">Check your items: accepted cannot exceed received, and received cannot exceed the PO remainder.</p>
           )}
         </Modal>
