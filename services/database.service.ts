@@ -1866,6 +1866,9 @@ export const purchaseOrderService = {
 
   async create(data: PurchaseOrderFormValues, items: PurchaseItemFormValues[], actorUserId: string) {
     if (!actorUserId) throw new DatabaseError("A valid user is required for this operation.");
+    if ((data.status as string) === "Received" || (data.status as string) === "PartiallyReceived") {
+      throw new DatabaseError("Purchase order status cannot be manually set to Received or PartiallyReceived. Receiving status is derived from GRN postings.");
+    }
     if (!Array.isArray(items) || items.length === 0) {
       throw new DatabaseError("At least one purchase item is required.");
     }
@@ -1904,8 +1907,8 @@ export const purchaseOrderService = {
         }
 
         const result = await client.query(
-          `INSERT INTO "PurchaseOrder" (po_number, supplier_id, status, total_amount, discount, tax, shipping_cost, grand_total, receiving_status, expected_delivery_date, notes)
-           VALUES ($1, $2, $3::purchase_order_status_enum, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+          `INSERT INTO "PurchaseOrder" (po_number, supplier_id, status, total_amount, discount, tax, shipping_cost, grand_total, receiving_status, received_at, expected_delivery_date, notes)
+           VALUES ($1, $2, $3::purchase_order_status_enum, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
           [
             data.poNumber,
             data.supplierId,
@@ -1915,7 +1918,8 @@ export const purchaseOrderService = {
             tax,
             shippingCost,
             grandTotal,
-            data.receivingStatus,
+            "None",
+            null,
             data.expectedDeliveryDate,
             data.notes ?? null,
           ]
@@ -1993,6 +1997,12 @@ export const purchaseOrderService = {
         const current = existing.rows[0];
         if (current.status === "Received" || current.status === "Cancelled") {
           throw new DatabaseError(`Purchase order is ${current.status} and cannot be edited.`);
+        }
+        if (
+          ((data.status as string) === "Received" || (data.status as string) === "PartiallyReceived") &&
+          data.status !== current.status
+        ) {
+          throw new DatabaseError("Purchase order status cannot be manually set to Received or PartiallyReceived. Receiving status is derived from GRN postings.");
         }
 
         // Replace items when provided (draft orders only)

@@ -22,6 +22,7 @@ interface POItemRow {
 
 const EMPTY_ITEM: POItemRow = { productId: "", quantity: 1, unitPrice: 0, discount: 0, tax: 0 };
 const PO_STATUSES = ["Draft", "Pending", "Approved", "PartiallyReceived", "Received", "Cancelled"] as const;
+const PO_MANUAL_STATUSES = ["Draft", "Pending", "Approved", "Cancelled"] as const;
 
 function formatDate(value: any): string {
   if (!value) return "—";
@@ -552,11 +553,14 @@ export default function PurchasePage() {
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="edit-status">Status</label>
               <select id="edit-status" className="input" value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>
-                {PO_STATUSES.map((status) => (
+                {!(PO_MANUAL_STATUSES as readonly string[]).includes(String(editing.status)) && (
+                  <option value={String(editing.status)} disabled>{String(editing.status)} (system-derived)</option>
+                )}
+                {PO_MANUAL_STATUSES.map((status) => (
                   <option key={status} value={status}>{status}</option>
                 ))}
               </select>
-              <p className="text-xs text-gray-500 mt-1">Received / Cancelled orders cannot be edited or deleted.</p>
+              <p className="text-xs text-gray-500 mt-1">Receiving status (Received/PartiallyReceived) is system-derived from GRN postings and cannot be set manually. Received or Cancelled orders cannot be edited or deleted.</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="edit-delivery">Expected Delivery</label>

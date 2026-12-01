@@ -152,10 +152,12 @@ export type WarehouseLocationFormValues = z.infer<typeof WarehouseLocationFormSc
 
 // ============ PURCHASE ORDER VALIDATION ============
 
+export const MANUAL_PURCHASE_ORDER_STATUSES = ["Draft", "Pending", "Approved", "Cancelled"] as const;
+
 export const PurchaseOrderFormSchema = z.object({
   poNumber: z.string().min(1, "PO number is required").max(100),
   supplierId: z.string().uuid(),
-  status: z.enum(["Draft", "Pending", "Approved", "PartiallyReceived", "Received", "Cancelled"]),
+  status: z.enum(MANUAL_PURCHASE_ORDER_STATUSES),
   totalAmount: z.number().default(0),
   discount: z.number().default(0),
   tax: z.number().default(0),
