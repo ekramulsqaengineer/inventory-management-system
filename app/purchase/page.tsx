@@ -431,7 +431,7 @@ export default function PurchasePage() {
               <thead>
                 <tr>
                   <th className="min-w-[220px]">Product</th>
-                  <th className="w-20">Qty</th>
+                  <th className="w-28">Qty</th>
                   <th className="w-28">Unit Price</th>
                   <th className="w-24">Discount</th>
                   <th className="w-24">Tax</th>
