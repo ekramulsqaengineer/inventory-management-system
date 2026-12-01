@@ -868,6 +868,7 @@ export const productService = {
   }): Promise<Product[]> {
     let query = `
       SELECT p.id, p.sku, p.barcode, p.qr_code, p.name, p.description, 
+             p.category_id, p.brand_id, p.unit_id,
              p.purchase_price, p.selling_price, p.minimum_stock, p.maximum_stock,
              p.tax_rate, p.is_active, p.track_batch, p.track_serial, p.track_expiry,
              p.reorder_point, p.created_at, p.updated_at,
@@ -969,8 +970,8 @@ export const productService = {
       trackSerial: row.track_serial,
       trackExpiry: row.track_expiry,
       reorderPoint: row.reorder_point,
-      category: row.category_name ? { id: '', name: row.category_name, description: null, parentId: null, parent: null, children: [], imageUrl: null, isActive: true, createdAt: new Date(), updatedAt: new Date() } : null,
-      brand: row.brand_name ? { id: '', name: row.brand_name, description: null, isActive: true, createdAt: new Date(), updatedAt: new Date() } : null,
+      category: row.category_name ? { id: row.category_id || '', name: row.category_name, description: null, parentId: null, parent: null, children: [], imageUrl: null, isActive: true, createdAt: new Date(), updatedAt: new Date() } : null,
+      brand: row.brand_name ? { id: row.brand_id || '', name: row.brand_name, description: null, isActive: true, createdAt: new Date(), updatedAt: new Date() } : null,
       unit: { id: row.unit_id || '', name: row.unit_name || '', symbol: null, conversionFactor: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() },
       createdAt: row.created_at,
       updatedAt: row.updated_at,

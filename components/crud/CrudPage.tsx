@@ -221,6 +221,12 @@ export default function CrudPage({
           : field.type === "checkbox"
             ? false
             : "";
+      } else if (
+        field.type === "select" &&
+        next[field.name] !== null &&
+        next[field.name] !== ""
+      ) {
+        next[field.name] = String(next[field.name]);
       }
     }
     setForm(next);
@@ -600,18 +606,30 @@ export default function CrudPage({
                 );
               }
               if (field.type === "select") {
+                const options = field.options ?? [];
+                const selectValue = value === null || value === undefined ? "" : String(value);
+                const hasValueInOptions =
+                  selectValue === "" || options.some((option) => String(option.value) === selectValue);
+                const fallbackLabel =
+                  (typeof editingRow?.[field.name.replace(/Id$/, "")]?.name === "string" &&
+                    editingRow[field.name.replace(/Id$/, "")].name) ||
+                  selectValue;
+
                 return (
                   <div key={field.name}>
                     {label}
                     <select
                       {...common}
                       className="input"
-                      value={value ?? ""}
+                      value={selectValue}
                       onChange={(event) => setForm({ ...form, [field.name]: event.target.value })}
                     >
                       <option value="">Select {field.label}</option>
-                      {(field.options ?? []).map((option) => (
-                        <option key={option.value} value={option.value}>
+                      {!hasValueInOptions && (
+                        <option value={selectValue}>{fallbackLabel}</option>
+                      )}
+                      {options.map((option) => (
+                        <option key={option.value} value={String(option.value)}>
                           {option.label}
                         </option>
                       ))}
