@@ -206,7 +206,10 @@ export const GRNItemFormSchema = z.object({
   receivedQuantity: z.number().int().default(0),
   acceptedQuantity: z.number().int().default(0),
   batchNumber: z.string().max(100).nullable().optional(),
-  expiryDate: z.date().nullable().optional(),
+  expiryDate: z.preprocess(
+    (v) => (v === null || v === "" ? null : v),
+    z.coerce.date().nullable().optional()
+  ),
   unitPrice: z.number().positive("Unit price must be positive"),
   totalAmount: z.number(),
   damagedQuantity: z.number().int().default(0),

@@ -47,15 +47,31 @@ export async function POST(request: Request) {
       );
     }
 
-    // Extract items from body
+    // Extract and validate items from body - never silently discard invalid items
     const items: any[] = [];
+    const itemErrors: string[] = [];
     if (body.items && Array.isArray(body.items)) {
-      for (const item of body.items) {
+      body.items.forEach((item: unknown, index: number) => {
         const itemResult = GRNItemFormSchema.safeParse(item);
         if (itemResult.success) {
           items.push(itemResult.data);
+        } else {
+          const details = itemResult.error.issues
+            .map((issue) => {
+              const field = issue.path.length > 0 ? issue.path.join(".") : "item";
+              return `${field}: ${issue.message}`;
+            })
+            .join("; ");
+          itemErrors.push(`Item ${index + 1}: ${details}`);
         }
-      }
+      });
+    }
+
+    if (itemErrors.length > 0) {
+      return NextResponse.json(
+        { error: `Invalid GRN item(s): ${itemErrors.join(" | ")}` },
+        { status: 400 }
+      );
     }
 
     const grn = await grnService.create(result.data, items, auth.actorUserId);
