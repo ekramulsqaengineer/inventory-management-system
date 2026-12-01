@@ -162,7 +162,10 @@ export const PurchaseOrderFormSchema = z.object({
   shippingCost: z.number().default(0),
   grandTotal: z.number().default(0),
   receivingStatus: z.string().default("None"),
-  expectedDeliveryDate: z.date().nullable().optional(),
+  expectedDeliveryDate: z.preprocess(
+    (value) => (value === null || value === "" ? null : value),
+    z.coerce.date().nullable().optional()
+  ),
   notes: z.string().nullable().optional(),
 });
 
