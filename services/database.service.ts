@@ -4991,6 +4991,197 @@ export const reportService = {
       remarks: `${row.transaction_type} - ${row.reference_type || ''}`,
     }));
   },
+
+  /* eslint-disable @typescript-eslint/no-explicit-any -- product-wise stock report uses dynamic SQL row shapes */
+  async getProductWiseStock(filters?: {
+    search?: string;
+    categoryId?: string;
+    warehouseId?: string;
+    lowStock?: boolean;
+    outOfStock?: boolean;
+    sortBy?: string;
+    sortDir?: "asc" | "desc";
+    page?: number;
+    limit?: number;
+  }): Promise<any> {
+    const page = Number.isFinite(filters?.page as number) && (filters?.page as number) > 0 ? Math.floor(filters!.page as number) : 1;
+    const rawLimit = Number.isFinite(filters?.limit as number) && (filters?.limit as number) > 0 ? Math.floor(filters!.limit as number) : 20;
+    const limit = Math.min(rawLimit, 100);
+    const offset = (page - 1) * limit;
+
+    const sortMap: Record<string, string> = {
+      name: "product_name",
+      sku: "sku",
+      category: "category_name",
+      totalStock: "grand_total_stock",
+      reservedStock: "grand_reserved_stock",
+      damagedStock: "grand_damaged_stock",
+      expiredStock: "grand_expired_stock",
+      availableStock: "grand_available_stock",
+      stockValue: "grand_stock_value",
+    };
+    const sortCol = sortMap[String(filters?.sortBy || "name")] || "product_name";
+    const sortDir = String(filters?.sortDir || "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
+
+    const where: string[] = ["p.is_active = true"];
+    const params: any[] = [];
+
+    if (filters?.search?.trim()) {
+      params.push(`%${filters.search.trim()}%`);
+      where.push(`(p.name ILIKE $${params.length} OR p.sku ILIKE $${params.length})`);
+    }
+    if (filters?.categoryId) {
+      params.push(filters.categoryId);
+      where.push(`p.category_id = $${params.length}`);
+    }
+    // Warehouse filter affects displayed warehouse rows; grand totals remain across all warehouses for the product.
+
+    const having: string[] = [];
+    if (filters?.lowStock) {
+      having.push("COALESCE(SUM(sb.total_stock), 0) < p.minimum_stock AND p.minimum_stock > 0");
+    }
+    if (filters?.outOfStock) {
+      having.push("COALESCE(SUM(sb.total_stock), 0) = 0");
+    }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const havingSql = having.length ? `HAVING ${having.join(" AND ")}` : "";
+
+    const baseCte = `
+      WITH product_totals AS (
+        SELECT
+          p.id AS product_id,
+          p.name AS product_name,
+          p.sku,
+          p.minimum_stock,
+          p.selling_price,
+          c.id AS category_id,
+          c.name AS category_name,
+          COALESCE(SUM(sb.total_stock), 0) AS grand_total_stock,
+          COALESCE(SUM(sb.reserved_stock), 0) AS grand_reserved_stock,
+          COALESCE(SUM(sb.damaged_stock), 0) AS grand_damaged_stock,
+          COALESCE(SUM(sb.expired_stock), 0) AS grand_expired_stock,
+          COALESCE(SUM(sb.total_stock - sb.reserved_stock - sb.damaged_stock - sb.expired_stock), 0) AS grand_available_stock,
+          COALESCE(SUM(sb.total_stock * p.selling_price), 0) AS grand_stock_value
+        FROM "Product" p
+        LEFT JOIN "Category" c ON c.id = p.category_id
+        LEFT JOIN "StockBalance" sb ON sb.product_id = p.id
+        ${whereSql}
+        GROUP BY p.id, p.name, p.sku, p.minimum_stock, p.selling_price, c.id, c.name
+        ${havingSql}
+      )
+    `;
+
+    const countRes = await pool.query(`${baseCte} SELECT COUNT(*)::int AS count FROM product_totals`, params);
+    const totalProducts = Number(countRes.rows[0]?.count || 0);
+
+    const summaryRes = await pool.query(
+      `${baseCte}
+       SELECT
+         COUNT(*)::int AS total_products,
+         COALESCE(SUM(grand_total_stock), 0) AS total_stock,
+         COALESCE(SUM(grand_reserved_stock), 0) AS total_reserved_stock,
+         COALESCE(SUM(grand_available_stock), 0) AS total_available_stock,
+         COALESCE(SUM(grand_stock_value), 0) AS total_stock_value
+       FROM product_totals`,
+      params
+    );
+
+    const dataParams = [...params, limit, offset];
+    const limitIdx = dataParams.length - 1;
+    const offsetIdx = dataParams.length;
+    const productsRes = await pool.query(
+      `${baseCte}
+       SELECT *
+       FROM product_totals
+       ORDER BY ${sortCol} ${sortDir}, product_name ASC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      dataParams
+    );
+
+    const productIds = productsRes.rows.map((r: any) => r.product_id);
+    let warehouseRows: any[] = [];
+    if (productIds.length > 0) {
+      const wrParams: any[] = [productIds];
+      let warehouseFilterSql = "";
+      if (filters?.warehouseId) {
+        wrParams.push(filters.warehouseId);
+        warehouseFilterSql = `AND sb.warehouse_id = $${wrParams.length}`;
+      }
+      const wrRes = await pool.query(
+        `SELECT
+           sb.product_id,
+           w.id AS warehouse_id,
+           w.name AS warehouse_name,
+           COALESCE(sb.total_stock, 0) AS total_stock,
+           COALESCE(sb.reserved_stock, 0) AS reserved_stock,
+           COALESCE(sb.damaged_stock, 0) AS damaged_stock,
+           COALESCE(sb.expired_stock, 0) AS expired_stock,
+           COALESCE(sb.total_stock - sb.reserved_stock - sb.damaged_stock - sb.expired_stock, 0) AS available_stock,
+           COALESCE(sb.total_stock * p.selling_price, 0) AS stock_value
+         FROM "StockBalance" sb
+         JOIN "Warehouse" w ON w.id = sb.warehouse_id
+         JOIN "Product" p ON p.id = sb.product_id
+         WHERE sb.product_id = ANY($1::uuid[])
+           ${warehouseFilterSql}
+         ORDER BY w.name ASC`,
+        wrParams
+      );
+      warehouseRows = wrRes.rows;
+    }
+
+    const rowsByProduct = new Map<string, any[]>();
+    for (const r of warehouseRows) {
+      const arr = rowsByProduct.get(r.product_id) || [];
+      arr.push({
+        warehouseId: r.warehouse_id,
+        warehouseName: r.warehouse_name,
+        totalStock: Number(r.total_stock || 0),
+        reservedStock: Number(r.reserved_stock || 0),
+        damagedStock: Number(r.damaged_stock || 0),
+        expiredStock: Number(r.expired_stock || 0),
+        availableStock: Number(r.available_stock || 0),
+        stockValue: Number(r.stock_value || 0),
+      });
+      rowsByProduct.set(r.product_id, arr);
+    }
+
+    const items = productsRes.rows.map((r: any) => ({
+      productId: r.product_id,
+      productName: r.product_name,
+      sku: r.sku,
+      categoryId: r.category_id,
+      categoryName: r.category_name || "—",
+      minimumStock: Number(r.minimum_stock || 0),
+      grandTotal: {
+        totalStock: Number(r.grand_total_stock || 0),
+        reservedStock: Number(r.grand_reserved_stock || 0),
+        damagedStock: Number(r.grand_damaged_stock || 0),
+        expiredStock: Number(r.grand_expired_stock || 0),
+        availableStock: Number(r.grand_available_stock || 0),
+        stockValue: Number(r.grand_stock_value || 0),
+      },
+      warehouses: rowsByProduct.get(r.product_id) || [],
+    }));
+
+    const summary = summaryRes.rows[0] || {};
+    return {
+      summary: {
+        totalProducts: Number(summary.total_products || 0),
+        totalStock: Number(summary.total_stock || 0),
+        totalReservedStock: Number(summary.total_reserved_stock || 0),
+        totalAvailableStock: Number(summary.total_available_stock || 0),
+        totalStockValue: Number(summary.total_stock_value || 0),
+      },
+      items,
+      pagination: {
+        page,
+        limit,
+        total: totalProducts,
+        totalPages: Math.max(1, Math.ceil(totalProducts / limit)),
+      },
+    };
+  },
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 };
 
 // ============ INVENTORY READ SERVICE (Phase 1C.1 - read-only) ============
