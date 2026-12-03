@@ -2153,10 +2153,13 @@ export const purchaseOrderService = {
     
     // Get purchase order items
     const itemsResult = await pool.query(
-      "SELECT * FROM \"PurchaseItem\" WHERE purchase_order_id = $1",
+      `SELECT pi.*, p.name as product_name
+       FROM "PurchaseItem" pi
+       LEFT JOIN "Product" p ON pi.product_id = p.id
+       WHERE pi.purchase_order_id = $1`,
       [id]
     );
-    
+
     return {
       id: po.id,
       poNumber: po.po_number,
@@ -2175,7 +2178,7 @@ export const purchaseOrderService = {
       items: itemsResult.rows.map(item => ({
         id: item.id,
         productId: item.product_id,
-        product: { id: item.product_id || '', name: '', description: null, categoryId: null, brandId: null, unitId: null, purchasePrice: 0, sellingPrice: 0, minimumStock: 0, maximumStock: null, taxRate: 0, isActive: true, trackBatch: false, trackSerial: false, trackExpiry: false, reorderPoint: 0, category: null, brand: null, unit: { id: '', name: '', symbol: null, conversionFactor: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() } },
+        product: { id: item.product_id || '', name: item.product_name || '', description: null, categoryId: null, brandId: null, unitId: null, purchasePrice: 0, sellingPrice: 0, minimumStock: 0, maximumStock: null, taxRate: 0, isActive: true, trackBatch: false, trackSerial: false, trackExpiry: false, reorderPoint: 0, category: null, brand: null, unit: { id: '', name: '', symbol: null, conversionFactor: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() } },
         quantity: item.quantity,
         unitPrice: item.unit_price,
         discount: item.discount,
@@ -2528,10 +2531,13 @@ export const grnService = {
     
     // Get GRN items
     const itemsResult = await pool.query(
-      'SELECT * FROM "GoodsReceivedItem" WHERE grn_id = $1',
+      `SELECT gi.*, p.name as product_name
+       FROM "GoodsReceivedItem" gi
+       LEFT JOIN "Product" p ON gi.product_id = p.id
+       WHERE gi.grn_id = $1`,
       [id]
     );
-    
+
     return {
       id: grn.id,
       grnNumber: grn.grn_number,
@@ -2548,7 +2554,7 @@ export const grnService = {
         id: item.id,
         grnId: item.grn_id,
         productId: item.product_id,
-        product: { id: item.product_id || '', name: '', description: null, categoryId: null, brandId: null, unitId: null, purchasePrice: 0, sellingPrice: 0, minimumStock: 0, maximumStock: null, taxRate: 0, isActive: true, trackBatch: false, trackSerial: false, trackExpiry: false, reorderPoint: 0, category: null, brand: null, unit: { id: '', name: '', symbol: null, conversionFactor: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() } },
+        product: { id: item.product_id || '', name: item.product_name || '', description: null, categoryId: null, brandId: null, unitId: null, purchasePrice: 0, sellingPrice: 0, minimumStock: 0, maximumStock: null, taxRate: 0, isActive: true, trackBatch: false, trackSerial: false, trackExpiry: false, reorderPoint: 0, category: null, brand: null, unit: { id: '', name: '', symbol: null, conversionFactor: 1, isActive: true, createdAt: new Date(), updatedAt: new Date() } },
         quantity: item.quantity,
         receivedQuantity: item.received_quantity,
         acceptedQuantity: item.accepted_quantity,
@@ -7231,6 +7237,12 @@ export const purchaseReturnService = {
       }
 
       if (isEditingDraft || isApproving) {
+        if (isApproving) {
+          const itemCount = await client.query('SELECT 1 FROM "PurchaseReturnItem" WHERE return_id = $1 LIMIT 1', [id]);
+          if (itemCount.rows.length === 0) {
+            throw new DatabaseError("At least one return item is required.");
+          }
+        }
         await client.query(
           `UPDATE "PurchaseReturn" SET status = $1, reason = $2, notes = $3, updated_at = NOW() WHERE id = $4`,
           [newStatus, data.reason ?? current.reason, data.notes !== undefined ? data.notes : current.notes, id]

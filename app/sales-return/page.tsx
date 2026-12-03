@@ -453,7 +453,7 @@ export default function SalesReturnPage() {
               <thead>
                 <tr>
                   <th className="min-w-[200px]">Product</th>
-                  <th className="w-16">Qty</th>
+                  <th className="w-28">Qty</th>
                   <th className="w-24">Unit Price</th>
                   <th className="w-28">Condition</th>
                   <th className="w-24 text-right">Total</th>
@@ -469,7 +469,7 @@ export default function SalesReturnPage() {
                         {visibleProducts.map((p) => (<option key={p.id} value={p.id}>{p.name} ({p.sku})</option>))}
                       </select>
                     </td>
-                    <td><input type="number" min={1} step="1" className="input" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" /></td>
+                    <td><input type="number" min={1} step="1" className="input h-10 min-w-[100px]" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" /></td>
                     <td><input type="number" min={0} step="0.01" className="input" value={item.unitPrice} onChange={(e) => setItem(index, { unitPrice: parseFloat(e.target.value) || 0 })} aria-label="Unit price" /></td>
                     <td>
                       <select className="input" value={item.condition} onChange={(e) => setItem(index, { condition: e.target.value as ReturnItemRow["condition"] })} aria-label="Condition">

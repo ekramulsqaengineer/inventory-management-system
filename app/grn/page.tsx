@@ -58,6 +58,7 @@ export default function GrnPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [viewing, setViewing] = useState<any>(null);
+  const [viewLoading, setViewLoading] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [deleting, setDeleting] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +86,21 @@ export default function GrnPage() {
   );
 
   const showToast = (type: ToastData["type"], message: string) => setToast({ type, message });
+
+  const openView = async (row: any) => {
+    setViewing(row);
+    setViewLoading(true);
+    try {
+      const res = await fetch(`/api/grn/${row.id}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+      setViewing(data?.grn || row);
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to load goods receiving details");
+    } finally {
+      setViewLoading(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -430,7 +446,7 @@ export default function GrnPage() {
                     <td>{formatDate(row?.receivedDate)}</td>
                     <td>
                       <div className="flex items-center justify-end gap-1">
-                        <button type="button" onClick={() => setViewing(row)} className="btn btn-ghost p-2" aria-label="View" title="View">
+                        <button type="button" onClick={() => openView(row)} className="btn btn-ghost p-2" aria-label="View" title="View">
                           <Eye className="h-4 w-4" aria-hidden="true" />
                         </button>
                         <button type="button" onClick={() => setEditing({ ...row })} className="btn btn-ghost p-2" aria-label="Edit notes" title="Edit notes">
@@ -657,9 +673,11 @@ export default function GrnPage() {
                     <td className="text-right">{formatCurrency(item.unitPrice)}</td>
                   </tr>
                 ))}
-                {(!viewing?.items || viewing.items.length === 0) && (
+                {viewLoading ? (
+                  <tr><td colSpan={6} className="text-center text-gray-500 py-6">Loading details...</td></tr>
+                ) : (!viewing?.items || viewing.items.length === 0) ? (
                   <tr><td colSpan={6} className="text-center text-gray-500 py-6">No items</td></tr>
-                )}
+                ) : null}
               </tbody>
             </table>
           </div>

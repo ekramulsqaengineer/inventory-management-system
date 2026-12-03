@@ -573,7 +573,7 @@ export default function SalesPage() {
               <thead>
                 <tr>
                   <th className="min-w-[220px]">Product</th>
-                  <th className="w-20">Qty</th>
+                  <th className="w-24">Qty</th>
                   <th className="w-28">Unit Price</th>
                   <th className="w-24">Discount</th>
                   <th className="w-24">Tax</th>
@@ -599,7 +599,7 @@ export default function SalesPage() {
                       </select>
                     </td>
                     <td>
-                      <input type="number" min={1} step="1" className="input" value={items[index].quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" />
+                      <input type="number" min={1} step="1" className="input py-2.5" value={items[index].quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" />
                     </td>
                     <td>
                       <input type="number" min={0} step="0.01" className="input" value={items[index].unitPrice} onChange={(e) => setItem(index, { unitPrice: parseFloat(e.target.value) || 0 })} aria-label="Unit price" />

@@ -435,7 +435,7 @@ export default function PurchaseReturnPage() {
               <thead>
                 <tr>
                   <th className="min-w-[220px]">Product</th>
-                  <th className="w-20">Qty</th>
+                  <th className="w-24">Qty</th>
                   <th className="w-28">Unit Price</th>
                   <th className="w-28 text-right">Total</th>
                   <th className="w-12"></th>
@@ -450,7 +450,7 @@ export default function PurchaseReturnPage() {
                         {visibleProducts.map((p) => (<option key={p.id} value={p.id}>{p.name} ({p.sku})</option>))}
                       </select>
                     </td>
-                    <td><input type="number" min={1} step="1" className="input" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" /></td>
+                    <td><input type="number" min={1} step="1" className="input py-2.5" value={item.quantity} onChange={(e) => setItem(index, { quantity: parseFloat(e.target.value) || 0 })} aria-label="Quantity" /></td>
                     <td><input type="number" min={0} step="0.01" className="input" value={item.unitPrice} onChange={(e) => setItem(index, { unitPrice: parseFloat(e.target.value) || 0 })} aria-label="Unit price" /></td>
                     <td className="text-right font-medium">{formatCurrency(item.quantity * item.unitPrice)}</td>
                     <td>

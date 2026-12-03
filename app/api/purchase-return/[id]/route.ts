@@ -48,7 +48,7 @@ export async function PUT(
       );
     }
 
-    const purchaseReturn = await purchaseReturnService.update(id, result.data, body.items || [], auth.actorUserId);
+    const purchaseReturn = await purchaseReturnService.update(id, result.data, Array.isArray(body.items) ? body.items : undefined, auth.actorUserId);
 
     return NextResponse.json({
       success: true,
