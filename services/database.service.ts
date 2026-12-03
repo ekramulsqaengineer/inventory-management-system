@@ -1195,6 +1195,335 @@ export const productService = {
   },
 };
 
+export interface ProductBulkImportPreviewRowInput {
+  rowNumber: number;
+  rawData: Record<string, unknown>;
+  normalizedData: Record<string, unknown>;
+  status: "VALID" | "INVALID" | "NEEDS_REVIEW";
+  errors: Array<{ field: string; message: string }>;
+  reviewFlags: string[];
+}
+
+export interface CreateProductBulkImportPreviewInput {
+  idempotencyKey: string;
+  fileName: string;
+  fileSha256: string;
+  fileSizeBytes: number;
+  fileFormat: "xlsx" | "csv";
+  uploadedBy: string;
+  defaultWarehouseId?: string | null;
+  rows: ProductBulkImportPreviewRowInput[];
+}
+
+export const productBulkImportService = {
+  async createPreview(input: CreateProductBulkImportPreviewInput) {
+    if (!input.rows.length || input.rows.length > 1000) {
+      throw new Error("Import must contain between 1 and 1,000 rows.");
+    }
+
+    if (
+      !/^[a-fA-F0-9]{64}$/.test(input.fileSha256) ||
+      input.fileSizeBytes <= 0 ||
+      input.fileSizeBytes > 5 * 1024 * 1024
+    ) {
+      throw new Error("Invalid import file metadata.");
+    }
+
+    if (!input.idempotencyKey.trim() || input.idempotencyKey.length > 128) {
+      throw new Error("Invalid idempotency key.");
+    }
+
+    //const validRows = input.rows.filter((row) => row.status === "VALID").length;
+    //const invalidRows = input.rows.filter((row) => row.status === "INVALID").length;
+    //const reviewRows = input.rows.filter((row) => row.status === "NEEDS_REVIEW").length;
+
+    return withTransaction(async (client) => {
+      const existing = await client.query(
+        `SELECT *
+         FROM "ProductBulkImportBatch"
+         WHERE idempotency_key = $1
+         FOR UPDATE`,
+        [input.idempotencyKey],
+      );
+
+      if (existing.rows.length > 0) {
+        const batch = existing.rows[0];
+
+        if (
+          batch.uploaded_by !== input.uploadedBy ||
+          batch.file_sha256 !== input.fileSha256 ||
+          batch.file_size_bytes !== input.fileSizeBytes
+        ) {
+          throw new Error("Idempotency key already belongs to another import request.");
+        }
+
+        const existingRows = await client.query(
+          `SELECT *
+           FROM "ProductBulkImportRow"
+           WHERE batch_id = $1
+           ORDER BY row_number`,
+          [batch.id],
+        );
+
+        return {
+          batch,
+          rows: existingRows.rows,
+          reused: true,
+        };
+      }
+      let defaultWarehouseId: string | null = null;
+
+if (input.defaultWarehouseId) {
+  const defaultWarehouseResult = await client.query<{ id: string }>(
+    `SELECT id
+     FROM "Warehouse"
+     WHERE id = $1 AND is_active = TRUE`,
+    [input.defaultWarehouseId],
+  );
+
+  if (defaultWarehouseResult.rows.length !== 1) {
+    throw new Error("Selected Default Warehouse is invalid or inactive.");
+  }
+
+  defaultWarehouseId = defaultWarehouseResult.rows[0].id;
+}
+      const lookupCache = new Map<string, string[]>();
+
+      const findReferenceIds = async (
+        type: "category" | "brand" | "unit" | "warehouse",
+        value: string,
+      ): Promise<string[]> => {
+        const cacheKey = `${type}:${value}`;
+
+        if (lookupCache.has(cacheKey)) {
+          return lookupCache.get(cacheKey)!;
+        }
+
+        const queries = {
+          category: `SELECT id FROM "Category"
+                     WHERE name = $1 AND is_active = TRUE LIMIT 2`,
+          brand: `SELECT id FROM "Brand"
+                  WHERE name = $1 AND is_active = TRUE LIMIT 2`,
+          unit: `SELECT id FROM "Unit"
+                 WHERE (name = $1 OR symbol = $1)
+                 AND is_active = TRUE LIMIT 2`,
+          warehouse: `SELECT id FROM "Warehouse"
+                      WHERE code = $1 AND is_active = TRUE LIMIT 2`,
+        };
+
+        const result = await client.query<{ id: string }>(
+          queries[type],
+          [value],
+        );
+
+        const ids = result.rows.map((item) => item.id);
+        lookupCache.set(cacheKey, ids);
+
+        return ids;
+      };
+
+      const preparedRows = [];
+
+      for (const row of input.rows) {
+        const normalizedData = { ...row.normalizedData };
+        const errors = [...row.errors];
+        const reviewFlags = [...row.reviewFlags];
+
+        const references = [
+          {
+            type: "category" as const,
+            field: "category",
+            idField: "categoryId",
+            value: normalizedData.category,
+            required: false,
+          },
+          {
+            type: "brand" as const,
+            field: "brand",
+            idField: "brandId",
+            value: normalizedData.brand,
+            required: false,
+          },
+          {
+            type: "unit" as const,
+            field: "unit",
+            idField: "unitId",
+            value: normalizedData.unit,
+            required: true,
+          },
+          {
+          type: "warehouse" as const,
+          field: "warehouseCode",
+          idField: "warehouseId",
+          value: normalizedData.warehouseCode,
+          required: false,
+        },
+                ];
+
+        for (const reference of references) {
+          const value =
+            typeof reference.value === "string"
+              ? reference.value.trim()
+              : "";
+
+          if (!value) {
+  if (reference.type === "warehouse") {
+    if (defaultWarehouseId) {
+      normalizedData[reference.idField] = defaultWarehouseId;
+    } else {
+      normalizedData[reference.idField] = null;
+
+      errors.push({
+        field: "warehouseCode",
+        message:
+          "Warehouse Code is empty and no Default Warehouse was selected.",
+      });
+    }
+  } else {
+    normalizedData[reference.idField] = null;
+
+    if (
+      reference.required &&
+      !errors.some((error) => error.field === reference.field)
+    ) {
+      errors.push({
+        field: reference.field,
+        message: `${reference.field} is required.`,
+      });
+    }
+  }
+
+  continue;
+}
+
+          const ids = await findReferenceIds(reference.type, value);
+
+          if (ids.length === 0) {
+            errors.push({
+              field: reference.field,
+              message: `No active ${reference.field} found matching "${value}".`,
+            });
+          } else if (ids.length > 1) {
+            reviewFlags.push(
+              `${reference.type.toUpperCase()}_AMBIGUOUS_MATCH`,
+            );
+          } else {
+            normalizedData[reference.idField] = ids[0];
+          }
+        }
+
+        const status =
+          errors.length > 0
+            ? "INVALID"
+            : reviewFlags.length > 0
+              ? "NEEDS_REVIEW"
+              : "VALID";
+
+        preparedRows.push({
+          ...row,
+          normalizedData,
+          errors,
+          reviewFlags,
+          status,
+        });
+      }
+
+      const validRows = preparedRows.filter(
+        (row) => row.status === "VALID",
+      ).length;
+
+      const invalidRows = preparedRows.filter(
+        (row) => row.status === "INVALID",
+      ).length;
+
+      const reviewRows = preparedRows.filter(
+        (row) => row.status === "NEEDS_REVIEW",
+      ).length;
+
+      const batchResult = await client.query(
+        `INSERT INTO "ProductBulkImportBatch" (
+          idempotency_key,
+          file_name,
+          file_sha256,
+          file_size_bytes,
+          file_format,
+          uploaded_by,
+          default_warehouse_id,
+          status,
+          total_rows,
+          valid_rows,
+          invalid_rows,
+          review_rows,
+          preview_created_at,
+          preview_expires_at
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7,
+          'preview_ready', $8, $9, $10, $11,
+          NOW(), NOW() + INTERVAL '15 minutes'
+        )
+        RETURNING *`,
+        [
+          input.idempotencyKey,
+          input.fileName,
+          input.fileSha256,
+          input.fileSizeBytes,
+          input.fileFormat,
+          input.uploadedBy,
+          input.defaultWarehouseId ?? null,
+          input.rows.length,
+          validRows,
+          invalidRows,
+          reviewRows,
+        ],
+      );
+
+      const batch = batchResult.rows[0];
+      const savedRows = [];
+
+      for (const row of preparedRows) {
+        const rowResult = await client.query(
+  `INSERT INTO "ProductBulkImportRow" (
+    batch_id,
+    row_number,
+    row_idempotency_key,
+    raw_data,
+    normalized_data,
+    validation_errors,
+    review_flags,
+    status,
+    warehouse_id
+  )
+  VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9)
+  RETURNING *`,
+  [
+    batch.id,
+    row.rowNumber,
+    `${input.fileSha256}:${row.rowNumber}`,
+    JSON.stringify(row.rawData),
+    JSON.stringify(row.normalizedData),
+    JSON.stringify(row.errors),
+    JSON.stringify(row.reviewFlags),
+    row.status.toLowerCase(),
+    typeof row.normalizedData.warehouseId === "string"
+      ? row.normalizedData.warehouseId
+      : null,
+  ],
+);
+
+        savedRows.push(rowResult.rows[0]);
+      }
+
+      return {
+        batch,
+        rows: savedRows,
+        reused: false,
+      };
+    });
+  },
+};
+
+
 // ============ SUPPLIER SERVICE ============
 
 export const supplierService = {
@@ -7628,6 +7957,7 @@ export default {
   brandService,
   unitService,
   productService,
+  productBulkImportService,
   supplierService,
   customerService,
   warehouseService,

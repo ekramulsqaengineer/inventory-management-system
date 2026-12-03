@@ -6,21 +6,40 @@ import CrudPage, { CrudColumn } from "@/components/crud/CrudPage";
 import { StatusPill } from "@/components/layout/ListPage";
 import { formatCurrency } from "@/lib/format";
 
+interface LookupItem {
+  id: string;
+  name: string;
+  symbol?: string | null;
+  code?: string | null;
+  is_active?: boolean;
+  isActive?: boolean;
+}
 export default function ProductsPage() {
-  const [categories, setCategories] = useState<any[]>([]);
-  const [brands, setBrands] = useState<any[]>([]);
-  const [units, setUnits] = useState<any[]>([]);
+  const [categories, setCategories] = useState<LookupItem[]>([]);
+  const [brands, setBrands] = useState<LookupItem[]>([]);
+  const [units, setUnits] = useState<LookupItem[]>([]);
+  const [warehouses, setWarehouses] = useState<LookupItem[]>([]);
+const [showBulkUpload, setShowBulkUpload] = useState(false);
+const [defaultWarehouseId, setDefaultWarehouseId] = useState("");
+const [bulkFile, setBulkFile] = useState<File | null>(null);
 
   useEffect(() => {
     const load = async () => {
-      const [c, b, u] = await Promise.all([
+      const [c, b, u, w] = await Promise.all([
         fetch("/api/categories", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/brands", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
         fetch("/api/units", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})),
+        fetch("/api/warehouses", { cache: "no-store" })
+  .then((r) => r.json())
+  .catch(() => ({})),
       ]);
       setCategories(Array.isArray(c?.categories) ? c.categories : []);
       setBrands(Array.isArray(b?.brands) ? b.brands : []);
       setUnits(Array.isArray(u?.units) ? u.units : []);
+      setWarehouses(
+  Array.isArray(w?.warehouses)
+    ? w.warehouses.filter((item: LookupItem) => item.is_active === true || item.isActive === true)
+    : []);
     };
     load();
   }, []);
@@ -57,8 +76,51 @@ export default function ProductsPage() {
     { header: "Status", render: (row) => <StatusPill value={row?.isActive} /> },
   ];
 
+  const bulkUploadAction = (
+    <button
+      type="button"
+      onClick={() => setShowBulkUpload((value) => !value)}
+      className="btn btn-outline"
+    >
+      Bulk Upload
+    </button>
+  );
   return (
     <AppShell>
+      {showBulkUpload && (
+        <div className="mb-6 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-gray-900">Product Bulk Upload</h2>
+          <p className="mt-1 text-sm text-gray-500">Upload XLSX or CSV. Maximum 5MB and 1,000 rows.</p>
+
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Default Warehouse</label>
+              <select value={defaultWarehouseId} onChange={(event) => setDefaultWarehouseId(event.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2">
+                <option value="">Select Warehouse</option>
+                {warehouses.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name} ({warehouse.code})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-gray-500">A row&apos;s Warehouse Code overrides this default.</p>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Select XLSX / CSV File</label>
+              <input type="file" accept=".xlsx,.csv" onChange={(event) => setBulkFile(event.target.files?.[0] ?? null)} className="w-full rounded-lg border border-gray-300 p-2" />
+              <p className="mt-1 text-xs text-gray-500">Maximum file size: 5MB</p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={() => { window.location.href = "/api/products/bulk-upload/template?format=xlsx"; }} className="btn btn-outline">Download XLSX Template</button>
+            <button type="button" onClick={() => { window.location.href = "/api/products/bulk-upload/template?format=csv"; }} className="btn btn-outline">Download CSV Template</button>
+          </div>
+
+          <p className="mt-3 text-sm text-gray-500">Selected file: {bulkFile?.name ?? "No file selected"}</p>
+        </div>
+      )}
       <CrudPage
         title="Products"
         subtitle="Product catalog with SKUs, pricing and reorder levels"
@@ -79,6 +141,7 @@ export default function ProductsPage() {
           },
         ]}
         addLabel="Add Product"
+        headerActions={bulkUploadAction}
         defaults={() => ({
           name: "",
           sku: "",

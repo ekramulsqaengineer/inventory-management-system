@@ -75,6 +75,7 @@ interface CrudPageProps {
   pageSize?: number;
   /** Label for the create button */
   addLabel?: string;
+  headerActions?: React.ReactNode;
   /** Called after a successful create/update/delete (e.g. to refresh parent option lists) */
   onChanged?: () => void;
 }
@@ -124,6 +125,7 @@ export default function CrudPage({
   canDelete = true,
   pageSize = 10,
   addLabel = "Add New",
+  headerActions,
   onChanged,
 }: CrudPageProps) {
   const getRowId = rowId ?? ((row: any) => row?.id as string);
@@ -340,6 +342,8 @@ export default function CrudPage({
               {addLabel}
             </button>
           )}
+
+          {headerActions}
         </div>
       </div>
 
