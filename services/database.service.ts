@@ -3816,7 +3816,7 @@ export const stockAdjustmentService = {
             userId: actorUserId,
             details: { status: "Pending", quantity, adjustmentType: data.adjustmentType ?? current.adjustment_type },
           });
-          return this.getById(id);
+          return this.getById(id, client);
         }
 
         if (isRejecting) {
@@ -3831,7 +3831,7 @@ export const stockAdjustmentService = {
             userId: actorUserId,
             details: { adjustmentNumber: current.adjustment_number, reason: data.reason ?? current.reason },
           });
-          return this.getById(id);
+          return this.getById(id, client);
         }
 
         if (isApproving) {
@@ -3929,7 +3929,7 @@ export const stockAdjustmentService = {
             },
           });
 
-          return this.getById(id);
+          return this.getById(id, client);
         }
 
         // A status different from current is only legal via the explicit transitions above.
@@ -3950,7 +3950,7 @@ export const stockAdjustmentService = {
             userId: actorUserId,
             details: { status: current.status, reason: data.reason ?? current.reason },
           });
-          return this.getById(id);
+          return this.getById(id, client);
         }
 
         throw new DatabaseError(`Cannot transition adjustment from ${current.status} to ${newStatus}.`);
@@ -3960,8 +3960,9 @@ export const stockAdjustmentService = {
     }
   },
 
-  async getById(id: string) {
-    const result = await pool.query(
+  async getById(id: string, client?: import("pg").PoolClient) {
+    const db = client ?? pool;
+    const result = await db.query(
       `SELECT sa.id, sa.adjustment_number, sa.product_id, sa.warehouse_id, sa.adjustment_type,
               sa.quantity, sa.previous_stock, sa.new_stock, sa.reason, sa.approved_by,
               sa.approved_at, sa.status, sa.created_at, sa.updated_at,

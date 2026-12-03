@@ -72,10 +72,14 @@ interface CrudPageProps {
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  canEditRow?: (row: any) => boolean;
+  canDeleteRow?: (row: any) => boolean;
   pageSize?: number;
   /** Label for the create button */
   addLabel?: string;
   headerActions?: React.ReactNode;
+  extraRowActions?: (row: any, ctx: { refresh: () => Promise<void>; showToast: (type: ToastData["type"], message: string) => void }) => React.ReactNode;
+  extraViewActions?: (row: any, ctx: { close: () => void; refresh: () => Promise<void>; showToast: (type: ToastData["type"], message: string) => void; setRow: (row: any) => void }) => React.ReactNode;
   /** Called after a successful create/update/delete (e.g. to refresh parent option lists) */
   onChanged?: () => void;
 }
@@ -123,9 +127,13 @@ export default function CrudPage({
   canCreate = true,
   canEdit = true,
   canDelete = true,
+  canEditRow,
+  canDeleteRow,
   pageSize = 10,
   addLabel = "Add New",
   headerActions,
+  extraRowActions,
+  extraViewActions,
   onChanged,
 }: CrudPageProps) {
   const getRowId = rowId ?? ((row: any) => row?.id as string);
@@ -443,7 +451,8 @@ export default function CrudPage({
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
                         </button>
-                        {canEdit && (
+                        {extraRowActions?.(row, { refresh: async () => { await load(); onChanged?.(); }, showToast })}
+                        {canEdit && (!canEditRow || canEditRow(row)) && (
                           <button
                             type="button"
                             onClick={() => openEdit(row)}
@@ -454,7 +463,7 @@ export default function CrudPage({
                             <Edit className="h-4 w-4" aria-hidden="true" />
                           </button>
                         )}
-                        {canDelete && (
+                        {canDelete && (!canDeleteRow || canDeleteRow(row)) && (
                           <button
                             type="button"
                             onClick={() => setDeleting(row)}
@@ -690,7 +699,8 @@ export default function CrudPage({
               <button type="button" onClick={closeModal} className="btn btn-outline">
                 Close
               </button>
-              {canEdit && (
+              {extraViewActions?.(editingRow, { close: closeModal, refresh: async () => { await load(); onChanged?.(); }, showToast, setRow: setEditingRow })}
+              {canEdit && (!canEditRow || canEditRow(editingRow)) && (
                 <button type="button" onClick={() => openEdit(editingRow)} className="btn btn-primary">
                   <Edit className="h-4 w-4" aria-hidden="true" />
                   Edit
