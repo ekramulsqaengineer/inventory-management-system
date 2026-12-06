@@ -147,13 +147,6 @@ export function validateProductBulkRows(
       { required: true, positive: true },
     );
 
-    const openingStock = numberValue(
-      data.openingStock,
-      "openingStock",
-      errors,
-      { required: true },
-    );
-
     const minimumStock = numberValue(
       data.minimumStock,
       "minimumStock",
@@ -191,13 +184,6 @@ export function validateProductBulkRows(
       });
     }
 
-// if (!warehouseCode) {
-//   errors.push({
-//     field: "warehouseCode",
-//     message: "Warehouse Code is required.",
-//   });
-// }
-
     if (data.batchNumber || data.expiryDate) {
       reviewFlags.push("BATCH_EXPIRY_REQUIRES_MANUAL_REVIEW");
     }
@@ -216,8 +202,9 @@ export function validateProductBulkRows(
       maximumStock,
       taxRate: taxRate ?? 0,
       reorderPoint: reorderPoint ?? 0,
+      // Legacy fields retained as nullable metadata only; bulk import never applies stock.
       warehouseCode: warehouseCode || null,
-      openingStock,
+      openingStock: null,
     };
 
     const status: ValidationStatus =

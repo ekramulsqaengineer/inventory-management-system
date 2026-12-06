@@ -31,24 +31,6 @@ export async function POST(request: Request) {
 
     const formData = await request.formData();
     const file = formData.get("file");
-    const defaultWarehouseValue = formData.get("defaultWarehouseId");
-
-const defaultWarehouseId =
-  typeof defaultWarehouseValue === "string"
-    ? defaultWarehouseValue.trim()
-    : "";
-
-if (
-  defaultWarehouseId &&
-  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    defaultWarehouseId,
-  )
-) {
-  return NextResponse.json(
-    { error: "Invalid Default Warehouse ID." },
-    { status: 400 },
-  );
-}
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -91,9 +73,8 @@ if (
         fileSha256: parsed.sha256,
         fileSizeBytes: parsed.fileSize,
         fileFormat: parsed.format,
-    uploadedBy: auth.actorUserId,
-    defaultWarehouseId: defaultWarehouseId || null,
-    rows: validation.rows.map((row) => ({
+        uploadedBy: auth.actorUserId,
+        rows: validation.rows.map((row) => ({
           rowNumber: row.rowNumber,
           rawData:
             parsed.rows.find(

@@ -20,6 +20,7 @@ const COLUMN_MAP: Record<string, string> = {
   "maximum stock": "maximumStock",
   "tax rate": "taxRate",
   "reorder point": "reorderPoint",
+  // Legacy columns accepted but ignored by product-only import (no stock changes).
   "warehouse code": "warehouseCode",
   "opening stock": "openingStock",
 };
@@ -30,7 +31,6 @@ const REQUIRED_COLUMNS = [
   "unit",
   "purchase price",
   "selling price",
-  "opening stock",
 ];
 
 export interface ParsedProductRow {

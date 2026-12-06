@@ -19,8 +19,6 @@ const columns = [
   { header: "Maximum Stock", key: "maximumStock", width: 18 },
   { header: "Tax Rate", key: "taxRate", width: 14 },
   { header: "Reorder Point", key: "reorderPoint", width: 18 },
-  { header: "Warehouse Code", key: "warehouseCode", width: 20 },
-  { header: "Opening Stock", key: "openingStock", width: 18 },
 ];
 
 export async function GET(request: Request) {
@@ -52,7 +50,7 @@ export async function GET(request: Request) {
     worksheet.views = [{ state: "frozen", ySplit: 1 }];
     worksheet.autoFilter = {
       from: "A1",
-      to: "O1",
+      to: "M1",
     };
 
     const header = worksheet.getRow(1);

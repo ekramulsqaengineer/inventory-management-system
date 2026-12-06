@@ -1211,6 +1211,7 @@ export interface CreateProductBulkImportPreviewInput {
   fileSizeBytes: number;
   fileFormat: "xlsx" | "csv";
   uploadedBy: string;
+  // Legacy field accepted for backward compatibility; ignored (product-only import creates no stock).
   defaultWarehouseId?: string | null;
   rows: ProductBulkImportPreviewRowInput[];
 }
@@ -1271,23 +1272,25 @@ export const productBulkImportService = {
           reused: true,
         };
       }
-      let defaultWarehouseId: string | null = null;
-
-if (input.defaultWarehouseId) {
-  const defaultWarehouseResult = await client.query<{ id: string }>(
-    `SELECT id
-     FROM "Warehouse"
-     WHERE id = $1 AND is_active = TRUE`,
-    [input.defaultWarehouseId],
-  );
-
-  if (defaultWarehouseResult.rows.length !== 1) {
-    throw new Error("Selected Default Warehouse is invalid or inactive.");
-  }
-
-  defaultWarehouseId = defaultWarehouseResult.rows[0].id;
-}
       const lookupCache = new Map<string, string[]>();
+
+      const fileSkus = [...new Set(input.rows.map((r) => String((r.normalizedData as any)?.sku ?? "").trim()).filter(Boolean))];
+      const fileBarcodes = [...new Set(input.rows.map((r) => String((r.normalizedData as any)?.barcode ?? "").trim()).filter(Boolean))];
+
+      const existingSkuRows = fileSkus.length > 0
+        ? await client.query<{ sku: string }>(
+            `SELECT sku FROM "Product" WHERE LOWER(sku) = ANY($1::text[])`,
+            [fileSkus.map((s) => s.toLowerCase())],
+          )
+        : { rows: [] as Array<{ sku: string }> };
+      const existingBarcodeRows = fileBarcodes.length > 0
+        ? await client.query<{ barcode: string }>(
+            `SELECT barcode FROM "Product" WHERE barcode IS NOT NULL AND LOWER(barcode) = ANY($1::text[])`,
+            [fileBarcodes.map((s) => s.toLowerCase())],
+          )
+        : { rows: [] as Array<{ barcode: string }> };
+      const existingSkuSet = new Set(existingSkuRows.rows.map((r) => String(r.sku).toLowerCase()));
+      const existingBarcodeSet = new Set(existingBarcodeRows.rows.map((r) => String(r.barcode).toLowerCase()));
 
       const findReferenceIds = async (
         type: "category" | "brand" | "unit" | "warehouse",
@@ -1351,14 +1354,7 @@ if (input.defaultWarehouseId) {
             value: normalizedData.unit,
             required: true,
           },
-          {
-          type: "warehouse" as const,
-          field: "warehouseCode",
-          idField: "warehouseId",
-          value: normalizedData.warehouseCode,
-          required: false,
-        },
-                ];
+        ];
 
         for (const reference of references) {
           const value =
@@ -1367,34 +1363,20 @@ if (input.defaultWarehouseId) {
               : "";
 
           if (!value) {
-  if (reference.type === "warehouse") {
-    if (defaultWarehouseId) {
-      normalizedData[reference.idField] = defaultWarehouseId;
-    } else {
-      normalizedData[reference.idField] = null;
+            normalizedData[reference.idField] = null;
 
-      errors.push({
-        field: "warehouseCode",
-        message:
-          "Warehouse Code is empty and no Default Warehouse was selected.",
-      });
-    }
-  } else {
-    normalizedData[reference.idField] = null;
+            if (
+              reference.required &&
+              !errors.some((error) => error.field === reference.field)
+            ) {
+              errors.push({
+                field: reference.field,
+                message: `${reference.field} is required.`,
+              });
+            }
 
-    if (
-      reference.required &&
-      !errors.some((error) => error.field === reference.field)
-    ) {
-      errors.push({
-        field: reference.field,
-        message: `${reference.field} is required.`,
-      });
-    }
-  }
-
-  continue;
-}
+            continue;
+          }
 
           const ids = await findReferenceIds(reference.type, value);
 
@@ -1410,6 +1392,15 @@ if (input.defaultWarehouseId) {
           } else {
             normalizedData[reference.idField] = ids[0];
           }
+        }
+
+        const skuValue = typeof normalizedData.sku === "string" ? normalizedData.sku.trim() : "";
+        const barcodeValue = typeof normalizedData.barcode === "string" ? normalizedData.barcode.trim() : "";
+        if (skuValue && existingSkuSet.has(skuValue.toLowerCase())) {
+          errors.push({ field: "sku", message: `A product with SKU "${skuValue}" already exists.` });
+        }
+        if (barcodeValue && existingBarcodeSet.has(barcodeValue.toLowerCase())) {
+          errors.push({ field: "barcode", message: `A product with Barcode "${barcodeValue}" already exists.` });
         }
 
         const status =
@@ -1440,45 +1431,92 @@ if (input.defaultWarehouseId) {
         (row) => row.status === "NEEDS_REVIEW",
       ).length;
 
-      const batchResult = await client.query(
-        `INSERT INTO "ProductBulkImportBatch" (
-          idempotency_key,
-          file_name,
-          file_sha256,
-          file_size_bytes,
-          file_format,
-          uploaded_by,
-          default_warehouse_id,
-          status,
-          total_rows,
-          valid_rows,
-          invalid_rows,
-          review_rows,
-          preview_created_at,
-          preview_expires_at
-        )
-        VALUES (
-          $1, $2, $3, $4, $5, $6, $7,
-          'preview_ready', $8, $9, $10, $11,
-          NOW(), NOW() + INTERVAL '15 minutes'
-        )
-        RETURNING *`,
-        [
-          input.idempotencyKey,
-          input.fileName,
-          input.fileSha256,
-          input.fileSizeBytes,
-          input.fileFormat,
-          input.uploadedBy,
-          input.defaultWarehouseId ?? null,
-          input.rows.length,
-          validRows,
-          invalidRows,
-          reviewRows,
-        ],
-      );
+      let batch: any;
+      await client.query("SAVEPOINT product_bulk_import_batch_insert");
+      try {
+        const batchResult = await client.query(
+          `INSERT INTO "ProductBulkImportBatch" (
+            idempotency_key,
+            file_name,
+            file_sha256,
+            file_size_bytes,
+            file_format,
+            uploaded_by,
+            default_warehouse_id,
+            status,
+            total_rows,
+            valid_rows,
+            invalid_rows,
+            review_rows,
+            preview_created_at,
+            preview_expires_at
+          )
+          VALUES (
+            $1, $2, $3, $4, $5, $6, $7,
+            'preview_ready', $8, $9, $10, $11,
+            NOW(), NOW() + INTERVAL '15 minutes'
+          )
+          RETURNING *`,
+          [
+            input.idempotencyKey,
+            input.fileName,
+            input.fileSha256,
+            input.fileSizeBytes,
+            input.fileFormat,
+            input.uploadedBy,
+            null,
+            input.rows.length,
+            validRows,
+            invalidRows,
+            reviewRows,
+          ],
+        );
 
-      const batch = batchResult.rows[0];
+        batch = batchResult.rows[0];
+        await client.query("RELEASE SAVEPOINT product_bulk_import_batch_insert");
+      } catch (insertError) {
+        await client.query("ROLLBACK TO SAVEPOINT product_bulk_import_batch_insert");
+        await client.query("RELEASE SAVEPOINT product_bulk_import_batch_insert").catch(() => undefined);
+
+        const err = insertError as { code?: string; constraint?: string };
+        const isIdempotencyConflict =
+          err?.code === "23505" &&
+          (!err.constraint || err.constraint === "ProductBulkImportBatch_idempotency_key_key");
+
+        if (!isIdempotencyConflict) throw insertError;
+
+        const existingAfterConflict = await client.query(
+          `SELECT *
+           FROM "ProductBulkImportBatch"
+           WHERE idempotency_key = $1
+           FOR UPDATE`,
+          [input.idempotencyKey],
+        );
+        const existingBatch = existingAfterConflict.rows[0];
+        if (!existingBatch) throw insertError;
+
+        if (
+          existingBatch.uploaded_by !== input.uploadedBy ||
+          existingBatch.file_sha256 !== input.fileSha256 ||
+          existingBatch.file_size_bytes !== input.fileSizeBytes
+        ) {
+          throw new Error("Idempotency key already belongs to another import request.");
+        }
+
+        const existingRows = await client.query(
+          `SELECT *
+           FROM "ProductBulkImportRow"
+           WHERE batch_id = $1
+           ORDER BY row_number`,
+          [existingBatch.id],
+        );
+
+        return {
+          batch: existingBatch,
+          rows: existingRows.rows,
+          reused: true,
+        };
+      }
       const savedRows = [];
 
       for (const row of preparedRows) {
@@ -1518,6 +1556,278 @@ if (input.defaultWarehouseId) {
         batch,
         rows: savedRows,
         reused: false,
+      };
+    });
+  },
+
+  async getBatch(batchId: string) {
+    if (!batchId) throw new Error("Batch id is required.");
+
+    const batchResult = await pool.query(
+      `SELECT * FROM "ProductBulkImportBatch" WHERE id = $1`,
+      [batchId],
+    );
+    const batch = batchResult.rows[0];
+    if (!batch) return null;
+
+    const rowsResult = await pool.query(
+      `SELECT *
+       FROM "ProductBulkImportRow"
+       WHERE batch_id = $1
+       ORDER BY row_number`,
+      [batchId],
+    );
+
+    return { batch, rows: rowsResult.rows };
+  },
+
+  async confirmImport(input: { batchId: string; actorUserId: string }) {
+    const { batchId, actorUserId } = input;
+    if (!batchId) throw new Error("Batch id is required.");
+    if (!actorUserId) throw new DatabaseError("A valid user is required for this operation.");
+
+    // Eagerly mark expired preview batches (autocommit) so expiry persists even when we throw.
+    await pool.query(
+      `UPDATE "ProductBulkImportBatch"
+       SET status = 'expired', updated_at = NOW()
+       WHERE id = $1 AND status = 'preview_ready' AND preview_expires_at IS NOT NULL AND preview_expires_at < NOW()`,
+      [batchId],
+    );
+
+    return withTransaction(async (client) => {
+      const batchResult = await client.query(
+        `SELECT * FROM "ProductBulkImportBatch" WHERE id = $1 FOR UPDATE`,
+        [batchId],
+      );
+      const batch = batchResult.rows[0];
+      if (!batch) throw new Error("Import batch not found.");
+
+      // Idempotent replay for already-finalized batches.
+      if (batch.status === "completed" || batch.status === "completed_with_errors") {
+        const rows = await client.query(
+          `SELECT * FROM "ProductBulkImportRow" WHERE batch_id = $1 ORDER BY row_number`,
+          [batchId],
+        );
+        return { batch, rows: rows.rows, reused: true };
+      }
+
+      if (batch.status === "processing" || batch.status === "queued") {
+        throw new Error("This import is already being processed.");
+      }
+
+      if (batch.status !== "preview_ready") {
+        throw new Error(`Batch cannot be confirmed from status "${batch.status}".`);
+      }
+
+      if (Number(batch.valid_rows) <= 0) {
+        throw new Error("There are no valid rows to import.");
+      }
+
+      if (batch.preview_expires_at && new Date(batch.preview_expires_at).getTime() < Date.now()) {
+        // Status was already marked expired by the eager autocommit update above.
+        throw new Error("Preview has expired. Please upload the file again.");
+      }
+
+      if (batch.status === "expired") {
+        throw new Error("Preview has expired. Please upload the file again.");
+      }
+
+      await client.query(
+        `UPDATE "ProductBulkImportBatch"
+         SET status = 'processing',
+             confirmed_by = $2,
+             confirmed_at = NOW(),
+             started_at = COALESCE(started_at, NOW()),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [batchId, actorUserId],
+      );
+
+      const rowsResult = await client.query(
+        `SELECT * FROM "ProductBulkImportRow"
+         WHERE batch_id = $1
+         ORDER BY row_number
+         FOR UPDATE`,
+        [batchId],
+      );
+
+      let importedRows = 0;
+      let failedRows = 0;
+      let skippedRows = 0;
+
+      for (const row of rowsResult.rows) {
+        if (row.status !== "valid") {
+          await client.query(
+            `UPDATE "ProductBulkImportRow"
+             SET status = 'skipped', processed_at = NOW(), updated_at = NOW(),
+                 error_message = COALESCE(error_message, 'Row was not valid at confirmation time.')
+             WHERE id = $1`,
+            [row.id],
+          );
+          skippedRows += 1;
+          continue;
+        }
+
+        const normalized = (row.normalized_data ?? {}) as Record<string, unknown>;
+        const sku = typeof normalized.sku === "string" ? normalized.sku.trim() : "";
+        const name = typeof normalized.name === "string" ? normalized.name.trim() : "";
+        const unitId = typeof normalized.unitId === "string" ? normalized.unitId : null;
+        const categoryId = typeof normalized.categoryId === "string" ? normalized.categoryId : null;
+        const brandId = typeof normalized.brandId === "string" ? normalized.brandId : null;
+        const purchasePrice = Number(normalized.purchasePrice ?? 0);
+        const sellingPrice = Number(normalized.sellingPrice ?? 0);
+        const minimumStock = Number(normalized.minimumStock ?? 0);
+        const maximumStock =
+          normalized.maximumStock === null || normalized.maximumStock === undefined || normalized.maximumStock === ""
+            ? null
+            : Number(normalized.maximumStock);
+        const taxRate = Number(normalized.taxRate ?? 0);
+        const reorderPoint = Number(normalized.reorderPoint ?? 0);
+        const description =
+          typeof normalized.description === "string" && normalized.description.trim()
+            ? normalized.description.trim()
+            : null;
+        const barcode =
+          typeof normalized.barcode === "string" && normalized.barcode.trim()
+            ? normalized.barcode.trim()
+            : null;
+
+        await client.query("SAVEPOINT product_bulk_import_row");
+        try {
+          if (!sku || !name || !unitId) {
+            throw new Error("Row is missing required resolved fields (sku/name/unit).");
+          }
+
+          const inserted = await client.query(
+            `INSERT INTO "Product" (
+              sku, barcode, qr_code, name, description,
+              category_id, brand_id, unit_id,
+              purchase_price, selling_price, minimum_stock, maximum_stock,
+              tax_rate, is_active, track_batch, track_serial, track_expiry, reorder_point
+            )
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,FALSE,FALSE,FALSE,$14)
+            RETURNING id`,
+            [
+              sku,
+              barcode,
+              null,
+              name,
+              description,
+              categoryId,
+              brandId,
+              unitId,
+              purchasePrice,
+              sellingPrice,
+              minimumStock,
+              maximumStock,
+              taxRate,
+              reorderPoint,
+            ],
+          );
+
+          const productId = inserted.rows[0]?.id as string;
+          if (!productId) throw new Error("Failed to create product.");
+
+          // Product-only import: never apply stock/movements here.
+          // Stock is added only via Purchase -> GRN -> Accept/Receive workflow.
+
+          await writeAuditLog(client, {
+            action: "CREATE",
+            entityType: "Product",
+            entityId: productId,
+            userId: actorUserId,
+            details: {
+              source: "PRODUCT_BULK_IMPORT",
+              batchId,
+              rowNumber: row.row_number,
+              sku,
+            },
+          });
+
+          await client.query(
+            `UPDATE "ProductBulkImportRow"
+             SET status = 'imported',
+                 matched_by = 'sku',
+                 imported_product_id = $2,
+                 stock_movement_id = NULL,
+                 result_data = $3::jsonb,
+                 error_message = NULL,
+                 attempt_count = attempt_count + 1,
+                 processed_at = NOW(),
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [
+              row.id,
+              productId,
+              JSON.stringify({
+                productId,
+                stockApplied: false,
+              }),
+            ],
+          );
+
+          await client.query("RELEASE SAVEPOINT product_bulk_import_row");
+          importedRows += 1;
+        } catch (rowError) {
+          await client.query("ROLLBACK TO SAVEPOINT product_bulk_import_row");
+          await client.query("RELEASE SAVEPOINT product_bulk_import_row").catch(() => undefined);
+
+          const mapped = mapDatabaseError(rowError);
+          const message = mapped?.message || (rowError instanceof Error ? rowError.message : "Failed to import row.");
+          await client.query(
+            `UPDATE "ProductBulkImportRow"
+             SET status = 'failed',
+                 error_message = $2,
+                 attempt_count = attempt_count + 1,
+                 processed_at = NOW(),
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [row.id, message],
+          );
+          failedRows += 1;
+        }
+      }
+
+      const finalStatus =
+        failedRows > 0 && importedRows > 0
+          ? "completed_with_errors"
+          : failedRows > 0 && importedRows === 0
+            ? "failed"
+            : "completed";
+
+      const batchUpdate = await client.query(
+        `UPDATE "ProductBulkImportBatch"
+         SET status = $2,
+             imported_rows = $3,
+             failed_rows = $4,
+             completed_at = NOW(),
+             updated_at = NOW(),
+             last_error = $5
+         WHERE id = $1
+         RETURNING *`,
+        [
+          batchId,
+          finalStatus,
+          importedRows,
+          failedRows,
+          failedRows > 0 ? `${failedRows} row(s) failed during import.` : null,
+        ],
+      );
+
+      const finalRows = await client.query(
+        `SELECT * FROM "ProductBulkImportRow" WHERE batch_id = $1 ORDER BY row_number`,
+        [batchId],
+      );
+
+      return {
+        batch: batchUpdate.rows[0],
+        rows: finalRows.rows,
+        reused: false,
+        summary: {
+          importedRows,
+          failedRows,
+          skippedRows,
+        },
       };
     });
   },
