@@ -18,12 +18,13 @@ const COLUMN_MAP: Record<string, string> = {
   "selling price": "sellingPrice",
   "minimum stock": "minimumStock",
   "maximum stock": "maximumStock",
-  "tax rate": "taxRate",
-  "reorder point": "reorderPoint",
-  // Legacy columns accepted but ignored by product-only import (no stock changes).
+  // Legacy column accepted but ignored by product-only import (no stock changes).
   "warehouse code": "warehouseCode",
-  "opening stock": "openingStock",
 };
+
+// Known legacy columns accepted in uploaded files but intentionally ignored
+// (not parsed/mapped/applied) by the product bulk-upload import workflow.
+const IGNORED_HEADERS = new Set(["tax rate", "reorder point", "opening stock"]);
 
 const REQUIRED_COLUMNS = [
   "sku",
@@ -144,6 +145,12 @@ export async function parseProductBulkFile(
 
     if (seenHeaders.has(header)) {
       throw new Error(`Duplicate column header: ${header}`);
+    }
+
+    if (IGNORED_HEADERS.has(header)) {
+      // Accept but do not map/apply legacy columns.
+      seenHeaders.add(header);
+      continue;
     }
 
     if (!COLUMN_MAP[header]) {

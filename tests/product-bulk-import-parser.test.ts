@@ -34,13 +34,13 @@ add("parses valid xlsx without opening stock column (product-only import)", asyn
   assert.equal(parsed.rows[0].data.openingStock, undefined);
 });
 
-add("accepts legacy opening stock column but does not require it", async () => {
+add("ignores legacy opening stock column when present (not read/applied)", async () => {
   const buf = await makeXlsxBuffer([
     { SKU: "SKU-1", Name: "Mouse", Unit: "Piece", "Purchase Price": 10, "Selling Price": 20, "Opening Stock": 5 },
   ], ["SKU", "Name", "Unit", "Purchase Price", "Selling Price", "Opening Stock"]);
   const parsed = await parseProductBulkFile(buf, "legacy.xlsx");
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.rows[0].data.openingStock, 5);
+  assert.equal(parsed.rows[0].data.openingStock, undefined);
 });
 
 add("rejects missing required columns", async () => {

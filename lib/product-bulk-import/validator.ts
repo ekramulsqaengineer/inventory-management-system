@@ -160,19 +160,6 @@ export function validateProductBulkRows(
       errors,
     );
 
-    const taxRate = numberValue(
-      data.taxRate,
-      "taxRate",
-      errors,
-    );
-
-    const reorderPoint = numberValue(
-      data.reorderPoint,
-      "reorderPoint",
-      errors,
-      { integer: true },
-    );
-
     if (
       minimumStock !== null &&
       maximumStock !== null &&
@@ -200,11 +187,8 @@ export function validateProductBulkRows(
       sellingPrice,
       minimumStock: minimumStock ?? 0,
       maximumStock,
-      taxRate: taxRate ?? 0,
-      reorderPoint: reorderPoint ?? 0,
-      // Legacy fields retained as nullable metadata only; bulk import never applies stock.
+      // Legacy field retained as nullable metadata only; bulk import never applies stock.
       warehouseCode: warehouseCode || null,
-      openingStock: null,
     };
 
     const status: ValidationStatus =

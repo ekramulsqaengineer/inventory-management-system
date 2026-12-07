@@ -13,7 +13,7 @@ function test(name: string, fn: () => void) {
   }
 }
 
-test("valid row passes with required product fields only (no opening stock)", () => {
+test("valid row passes with required product fields only (no opening stock/tax/reorder)", () => {
   const result = validateProductBulkRows([
     {
       rowNumber: 2,
@@ -32,7 +32,9 @@ test("valid row passes with required product fields only (no opening stock)", ()
   assert.equal(result.reviewRows, 0);
   assert.equal(result.rows[0].status, "VALID");
   assert.equal(result.rows[0].normalizedData.sku, "SKU-1");
-  assert.equal(result.rows[0].normalizedData.openingStock, null);
+  assert.equal("openingStock" in result.rows[0].normalizedData, false);
+  assert.equal("taxRate" in result.rows[0].normalizedData, false);
+  assert.equal("reorderPoint" in result.rows[0].normalizedData, false);
 });
 
 test("missing required fields are invalid (opening stock not required)", () => {
@@ -91,7 +93,7 @@ test("review flag is set when batch/expiry columns are present", () => {
   assert.ok(result.rows[0].reviewFlags.includes("BATCH_EXPIRY_REQUIRES_MANUAL_REVIEW"));
 });
 
-test("empty optional fields normalize to null/zero defaults and openingStock stays null", () => {
+test("empty optional fields normalize to null/zero defaults (no openingStock/tax/reorder applied)", () => {
   const result = validateProductBulkRows([
     { rowNumber: 2, data: { sku: "S1", name: "A", unit: "Pc", purchasePrice: 1, sellingPrice: 2, barcode: "", description: "", category: "", brand: "", warehouseCode: "" } },
   ]);
@@ -103,7 +105,7 @@ test("empty optional fields normalize to null/zero defaults and openingStock sta
   assert.equal(nd.brand, null);
   assert.equal(nd.warehouseCode, null);
   assert.equal(nd.minimumStock, 0);
-  assert.equal(nd.taxRate, 0);
-  assert.equal(nd.reorderPoint, 0);
-  assert.equal(nd.openingStock, null);
+  assert.equal("taxRate" in nd, false);
+  assert.equal("reorderPoint" in nd, false);
+  assert.equal("openingStock" in nd, false);
 });

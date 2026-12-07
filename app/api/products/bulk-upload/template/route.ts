@@ -17,8 +17,6 @@ const columns = [
   { header: "Selling Price", key: "sellingPrice", width: 18 },
   { header: "Minimum Stock", key: "minimumStock", width: 18 },
   { header: "Maximum Stock", key: "maximumStock", width: 18 },
-  { header: "Tax Rate", key: "taxRate", width: 14 },
-  { header: "Reorder Point", key: "reorderPoint", width: 18 },
 ];
 
 export async function GET(request: Request) {
@@ -50,13 +48,42 @@ export async function GET(request: Request) {
     worksheet.views = [{ state: "frozen", ySplit: 1 }];
     worksheet.autoFilter = {
       from: "A1",
-      to: "M1",
+      to: "K1",
     };
 
     const header = worksheet.getRow(1);
     header.font = { bold: true };
     header.alignment = { vertical: "middle" };
     header.height = 24;
+
+    worksheet.addRows([
+      {
+        sku: "SKU-1001",
+        barcode: "8901234567890",
+        name: "Wireless Mouse",
+        description: "Example product (no stock created by import)",
+        category: "Electronics",
+        brand: "Logitech",
+        unit: "Piece",
+        purchasePrice: 12.5,
+        sellingPrice: 19.99,
+        minimumStock: 5,
+        maximumStock: 100,
+      },
+      {
+        sku: "SKU-1002",
+        barcode: "8901234567891",
+        name: "Office Chair",
+        description: "Second example row (optional fields can be blank)",
+        category: "",
+        brand: "",
+        unit: "Piece",
+        purchasePrice: 45,
+        sellingPrice: 79.99,
+        minimumStock: 0,
+        maximumStock: "",
+      },
+    ]);
 
     const buffer =
       format === "xlsx"

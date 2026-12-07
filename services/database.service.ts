@@ -1681,8 +1681,6 @@ export const productBulkImportService = {
           normalized.maximumStock === null || normalized.maximumStock === undefined || normalized.maximumStock === ""
             ? null
             : Number(normalized.maximumStock);
-        const taxRate = Number(normalized.taxRate ?? 0);
-        const reorderPoint = Number(normalized.reorderPoint ?? 0);
         const description =
           typeof normalized.description === "string" && normalized.description.trim()
             ? normalized.description.trim()
@@ -1703,9 +1701,9 @@ export const productBulkImportService = {
               sku, barcode, qr_code, name, description,
               category_id, brand_id, unit_id,
               purchase_price, selling_price, minimum_stock, maximum_stock,
-              tax_rate, is_active, track_batch, track_serial, track_expiry, reorder_point
+              is_active, track_batch, track_serial, track_expiry
             )
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,FALSE,FALSE,FALSE,$14)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE,FALSE,FALSE,FALSE)
             RETURNING id`,
             [
               sku,
@@ -1720,8 +1718,6 @@ export const productBulkImportService = {
               sellingPrice,
               minimumStock,
               maximumStock,
-              taxRate,
-              reorderPoint,
             ],
           );
 
