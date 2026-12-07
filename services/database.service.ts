@@ -1586,15 +1586,11 @@ export const productBulkImportService = {
     if (!batchId) throw new Error("Batch id is required.");
     if (!actorUserId) throw new DatabaseError("A valid user is required for this operation.");
 
-    // Eagerly mark expired preview batches (autocommit) so expiry persists even when we throw.
-    await pool.query(
-      `UPDATE "ProductBulkImportBatch"
-       SET status = 'expired', updated_at = NOW()
-       WHERE id = $1 AND status = 'preview_ready' AND preview_expires_at IS NOT NULL AND preview_expires_at < NOW()`,
-      [batchId],
-    );
+    const client = await pool.connect();
+    let committed = false;
+    try {
+      await client.query("BEGIN");
 
-    return withTransaction(async (client) => {
       const batchResult = await client.query(
         `SELECT * FROM "ProductBulkImportBatch" WHERE id = $1 FOR UPDATE`,
         [batchId],
@@ -1608,11 +1604,29 @@ export const productBulkImportService = {
           `SELECT * FROM "ProductBulkImportRow" WHERE batch_id = $1 ORDER BY row_number`,
           [batchId],
         );
+        await client.query("COMMIT");
+        committed = true;
         return { batch, rows: rows.rows, reused: true };
       }
 
       if (batch.status === "processing" || batch.status === "queued") {
         throw new Error("This import is already being processed.");
+      }
+
+      if (batch.status === "expired") {
+        throw new Error("Preview has expired. Please upload the file again.");
+      }
+
+      // Expiry is handled inside the main transaction (after row lock) so the
+      // status transition is atomic and persists without an out-of-transaction write.
+      if (batch.status === "preview_ready" && batch.preview_expires_at && new Date(batch.preview_expires_at).getTime() < Date.now()) {
+        await client.query(
+          `UPDATE "ProductBulkImportBatch" SET status = 'expired', updated_at = NOW() WHERE id = $1`,
+          [batchId],
+        );
+        await client.query("COMMIT");
+        committed = true;
+        throw new Error("Preview has expired. Please upload the file again.");
       }
 
       if (batch.status !== "preview_ready") {
@@ -1621,15 +1635,6 @@ export const productBulkImportService = {
 
       if (Number(batch.valid_rows) <= 0) {
         throw new Error("There are no valid rows to import.");
-      }
-
-      if (batch.preview_expires_at && new Date(batch.preview_expires_at).getTime() < Date.now()) {
-        // Status was already marked expired by the eager autocommit update above.
-        throw new Error("Preview has expired. Please upload the file again.");
-      }
-
-      if (batch.status === "expired") {
-        throw new Error("Preview has expired. Please upload the file again.");
       }
 
       await client.query(
@@ -1815,6 +1820,8 @@ export const productBulkImportService = {
         [batchId],
       );
 
+      await client.query("COMMIT");
+      committed = true;
       return {
         batch: batchUpdate.rows[0],
         rows: finalRows.rows,
@@ -1825,7 +1832,18 @@ export const productBulkImportService = {
           skippedRows,
         },
       };
-    });
+    } catch (error) {
+      if (!committed) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          // best effort rollback
+        }
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
   },
 };
 
