@@ -219,7 +219,7 @@ export default function DashboardPage() {
         <div className="flex items-center gap-3">
           <form onSubmit={submitSearch} className="relative" role="search">
             <Search
-              className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
               aria-hidden="true"
             />
             <input
@@ -228,7 +228,7 @@ export default function DashboardPage() {
               onChange={(event) => setSearchTerm(event.target.value)}
               placeholder="Search products, orders..."
               aria-label="Search products, orders"
-              className="search-input pl-9"
+              className="search-input"
             />
           </form>
           <Link href="/reports" className="btn btn-ghost relative" aria-label="View inventory alerts">

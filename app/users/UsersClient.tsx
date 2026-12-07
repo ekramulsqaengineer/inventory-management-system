@@ -443,14 +443,14 @@ export default function UsersPage() {
           </div>
 
           <div className="relative mt-4 mb-4 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
             <input
               type="text"
               value={userQuery}
               onChange={(e) => setUserQuery(e.target.value)}
               placeholder="Search users..."
               aria-label="Search users"
-              className="search-input pl-9"
+              className="search-input"
             />
           </div>
 
@@ -534,14 +534,14 @@ export default function UsersPage() {
           </div>
 
           <div className="relative mt-4 mb-4">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
             <input
               type="text"
               value={roleQuery}
               onChange={(e) => setRoleQuery(e.target.value)}
               placeholder="Search roles..."
               aria-label="Search roles"
-              className="search-input pl-9"
+              className="search-input"
             />
           </div>
 

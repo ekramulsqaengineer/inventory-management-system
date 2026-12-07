@@ -53,7 +53,7 @@ export default function LowStockPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-lg font-semibold text-gray-900">Low Stock Items ({pagination.total})</h2>
           <form onSubmit={onSearch} className="flex items-center gap-2">
-            <div className="relative"><Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" /><input className="input pl-9" placeholder="Search product or SKU" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" /><input className="search-input" placeholder="Search product or SKU" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             <button type="submit" className="btn btn-outline">Search</button>
           </form>
         </div>

@@ -119,7 +119,7 @@ export default function ListPage({
       <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm mb-6">
         <div className="relative max-w-md">
           <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
             aria-hidden="true"
           />
           <input
@@ -128,7 +128,7 @@ export default function ListPage({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={searchPlaceholder}
             aria-label={`Search ${title}`}
-            className="search-input pl-9"
+            className="search-input"
           />
         </div>
       </div>

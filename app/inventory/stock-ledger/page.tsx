@@ -63,7 +63,7 @@ export default function StockLedgerPage() {
 
       <div className="stat-card">
         <form onSubmit={onApply} className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4">
-          <div className="relative md:col-span-2"><Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" /><input className="input pl-9" placeholder="Search product, SKU, warehouse, ref" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+          <div className="relative md:col-span-2"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" /><input className="search-input" placeholder="Search product, SKU, warehouse, ref" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
           <select className="input" value={transactionType} onChange={(e) => setTransactionType(e.target.value)} aria-label="Movement type">
             <option value="">All movement types</option>
             <option value="STOCK_IN">STOCK_IN</option>

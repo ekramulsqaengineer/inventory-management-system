@@ -80,7 +80,7 @@ export default function DamagedExpiredPage() {
             <p className="text-xs text-gray-500 mt-1">{summary?.note || "Damaged/expired quantities are from StockBalance buckets. Batch expiry dates are separate batch metadata."}</p>
           </div>
           <form onSubmit={onSearch} className="flex flex-col sm:flex-row gap-2">
-            <div className="relative"><Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" /><input className="input pl-9" placeholder="Search product, SKU, warehouse" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" /><input className="search-input" placeholder="Search product, SKU, warehouse" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             <select className="input" value={type} onChange={(e) => { setType(e.target.value as any); setPage(1); }} aria-label="Bucket type"><option value="all">All buckets</option><option value="damaged">Damaged only</option><option value="expired">Expired only</option></select>
             <button type="submit" className="btn btn-outline">Search</button>
           </form>

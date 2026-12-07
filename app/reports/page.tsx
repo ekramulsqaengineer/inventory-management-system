@@ -504,10 +504,10 @@ export default function ReportsPage() {
               <div className="xl:col-span-2">
                 <label className="label" htmlFor="ps-search">Search</label>
                 <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" aria-hidden="true" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
                   <input
                     id="ps-search"
-                    className="input pl-9"
+                    className="search-input"
                     placeholder="Product name or SKU"
                     value={psSearch}
                     onChange={(e) => setPsSearch(e.target.value)}
