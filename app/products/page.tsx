@@ -114,7 +114,7 @@ export default function ProductsPage() {
 
   const handleConfirm = async () => {
     if (!previewBatch?.id) return;
-    if (!confirm("Confirm import of valid rows? This will create product records only. Stock will not be changed.")) return;
+    if (!confirm("Confirm import of eligible rows? This will create product records only. Missing Units may be created automatically for eligible rows. Stock will not be changed.")) return;
     setBulkBusy(true);
     setBulkError(null);
     setBulkMessage(null);
@@ -161,10 +161,16 @@ export default function ProductsPage() {
     { header: "Status", render: (row) => <StatusPill value={row?.isActive} /> },
   ];
 
+  const hasPendingUnitCreateRows = previewRows.some((r) => {
+    const flags = Array.isArray(r.reviewFlags) ? r.reviewFlags : [];
+    const errs = Array.isArray(r.errors) ? r.errors : [];
+    return r.status === "needs_review" && errs.length === 0 && flags.length === 1 && flags[0] === "UNIT_MISSING_CREATE_ON_CONFIRM";
+  });
+
   const canConfirm =
     !!previewBatch &&
     previewBatch.status === "preview_ready" &&
-    previewBatch.validRows > 0 &&
+    (previewBatch.validRows > 0 || hasPendingUnitCreateRows) &&
     !bulkBusy;
 
   const bulkUploadAction = (
@@ -273,9 +279,14 @@ export default function ProductsPage() {
                 <tbody className="divide-y divide-gray-100 bg-white">
                   {previewRows.map((row) => {
                     const nd = (row.normalizedData ?? {}) as Record<string, unknown>;
+                    const flagLabel = (flag: string) => {
+                      if (flag === "UNIT_MISSING_CREATE_ON_CONFIRM") return "Unit will be created on confirm.";
+                      if (flag === "UNIT_AMBIGUOUS_MATCH") return "Unit is ambiguous; manual correction required.";
+                      return flag;
+                    };
                     const issues = [
                       ...(Array.isArray(row.errors) ? row.errors.map((e) => `${e.field}: ${e.message}`) : []),
-                      ...(Array.isArray(row.reviewFlags) ? row.reviewFlags : []),
+                      ...(Array.isArray(row.reviewFlags) ? row.reviewFlags.map(flagLabel) : []),
                       ...(row.errorMessage ? [row.errorMessage] : []),
                     ];
                     return (

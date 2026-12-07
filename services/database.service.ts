@@ -1381,14 +1381,21 @@ export const productBulkImportService = {
           const ids = await findReferenceIds(reference.type, value);
 
           if (ids.length === 0) {
-            errors.push({
-              field: reference.field,
-              message: `No active ${reference.field} found matching "${value}".`,
-            });
+            if (reference.type === "unit") {
+              // Missing Unit: mark for confirm-time auto-creation (no Unit writes in preview).
+              reviewFlags.push("UNIT_MISSING_CREATE_ON_CONFIRM");
+              normalizedData[reference.idField] = null;
+            } else {
+              errors.push({
+                field: reference.field,
+                message: `No active ${reference.field} found matching "${value}".`,
+              });
+            }
           } else if (ids.length > 1) {
             reviewFlags.push(
               `${reference.type.toUpperCase()}_AMBIGUOUS_MATCH`,
             );
+            normalizedData[reference.idField] = null;
           } else {
             normalizedData[reference.idField] = ids[0];
           }
@@ -1633,7 +1640,23 @@ export const productBulkImportService = {
         throw new Error(`Batch cannot be confirmed from status "${batch.status}".`);
       }
 
-      if (Number(batch.valid_rows) <= 0) {
+      const rowsResult = await client.query(
+        `SELECT * FROM "ProductBulkImportRow"
+         WHERE batch_id = $1
+         ORDER BY row_number
+         FOR UPDATE`,
+        [batchId],
+      );
+
+      const isPendingUnitCreateRow = (row: any): boolean => {
+        if (row.status !== "needs_review") return false;
+        const flags = Array.isArray(row.review_flags) ? row.review_flags : [];
+        const errs = Array.isArray(row.validation_errors) ? row.validation_errors : [];
+        return errs.length === 0 && flags.length === 1 && flags[0] === "UNIT_MISSING_CREATE_ON_CONFIRM";
+      };
+      const isConfirmEligible = (row: any): boolean => row.status === "valid" || isPendingUnitCreateRow(row);
+      const eligibleCount = rowsResult.rows.filter(isConfirmEligible).length;
+      if (eligibleCount <= 0) {
         throw new Error("There are no valid rows to import.");
       }
 
@@ -1648,20 +1671,13 @@ export const productBulkImportService = {
         [batchId, actorUserId],
       );
 
-      const rowsResult = await client.query(
-        `SELECT * FROM "ProductBulkImportRow"
-         WHERE batch_id = $1
-         ORDER BY row_number
-         FOR UPDATE`,
-        [batchId],
-      );
-
       let importedRows = 0;
       let failedRows = 0;
       let skippedRows = 0;
 
       for (const row of rowsResult.rows) {
-        if (row.status !== "valid") {
+        const pendingUnitCreate = isPendingUnitCreateRow(row);
+        if (row.status !== "valid" && !pendingUnitCreate) {
           await client.query(
             `UPDATE "ProductBulkImportRow"
              SET status = 'skipped', processed_at = NOW(), updated_at = NOW(),
@@ -1676,7 +1692,7 @@ export const productBulkImportService = {
         const normalized = (row.normalized_data ?? {}) as Record<string, unknown>;
         const sku = typeof normalized.sku === "string" ? normalized.sku.trim() : "";
         const name = typeof normalized.name === "string" ? normalized.name.trim() : "";
-        const unitId = typeof normalized.unitId === "string" ? normalized.unitId : null;
+        let unitId = typeof normalized.unitId === "string" ? normalized.unitId : null;
         const categoryId = typeof normalized.categoryId === "string" ? normalized.categoryId : null;
         const brandId = typeof normalized.brandId === "string" ? normalized.brandId : null;
         const purchasePrice = Number(normalized.purchasePrice ?? 0);
@@ -1694,10 +1710,109 @@ export const productBulkImportService = {
           typeof normalized.barcode === "string" && normalized.barcode.trim()
             ? normalized.barcode.trim()
             : null;
+        const unitName = typeof normalized.unit === "string" ? normalized.unit.trim() : "";
 
         await client.query("SAVEPOINT product_bulk_import_row");
         try {
-          if (!sku || !name || !unitId) {
+          if (!sku || !name) {
+            throw new Error("Row is missing required resolved fields (sku/name).");
+          }
+
+          if (pendingUnitCreate) {
+            if (!unitName) {
+              throw new Error("Unit is required.");
+            }
+            if (unitName.length > 50) {
+              throw new Error("Unit must be 50 characters or fewer.");
+            }
+
+            // Serialize same-name confirm-import unit creation within this transaction scope.
+            // This prevents confirm-vs-confirm races for the same missing unit name.
+            // It does NOT coordinate with other Unit creation paths (e.g. unitService.create/update),
+            // so it is not a full cross-path race-proof guarantee.
+            await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`product_bulk_import_unit:${unitName}`]);
+
+            // Re-check active matches inside confirm transaction (name OR symbol, exact).
+            const activeMatches = await client.query<{ id: string }>(
+              `SELECT id FROM "Unit" WHERE (name = $1 OR symbol = $1) AND is_active = TRUE LIMIT 2`,
+              [unitName],
+            );
+            if (activeMatches.rows.length === 1) {
+              unitId = activeMatches.rows[0].id;
+            } else if (activeMatches.rows.length > 1) {
+              throw new Error(`Unit "${unitName}" is ambiguous; cannot auto-create.`);
+            } else {
+              // Zero active matches: create Unit in same transaction/client.
+              const insertedUnit = await client.query(
+                `INSERT INTO "Unit" (name, symbol, conversion_factor, is_active)
+                 VALUES ($1, NULL, 1, TRUE)
+                 ON CONFLICT (name) DO NOTHING
+                 RETURNING id, name, symbol, is_active`,
+                [unitName],
+              );
+
+              if (insertedUnit.rows.length === 1) {
+                const createdUnit = insertedUnit.rows[0];
+                unitId = String(createdUnit.id);
+
+                // Post-insert ambiguity guard (M4): if another already-committed active Unit now
+                // matches the same name/symbol, fail safely and roll back this row's savepoint.
+                // Under READ COMMITTED this cannot see uncommitted concurrent writes from other paths.
+                const postInsertMatches = await client.query<{ id: string }>(
+                  `SELECT id FROM "Unit" WHERE (name = $1 OR symbol = $1) AND is_active = TRUE LIMIT 2`,
+                  [unitName],
+                );
+                if (postInsertMatches.rows.length > 1) {
+                  throw new Error(`Unit "${unitName}" became ambiguous during creation; cannot auto-create.`);
+                }
+
+                await writeAuditLog(client, {
+                  action: "CREATE",
+                  entityType: "Unit",
+                  entityId: unitId,
+                  userId: actorUserId,
+                  details: {
+                    name: createdUnit.name,
+                    symbol: createdUnit.symbol,
+                    isActive: createdUnit.is_active,
+                    source: "PRODUCT_BULK_IMPORT_CONFIRM",
+                    batchId,
+                    rowNumber: row.row_number,
+                  },
+                });
+              } else {
+                // Conflict on unique(name): re-query safely; never reactivate, never duplicate.
+                const existingByName = await client.query<{ id: string; is_active: boolean }>(
+                  `SELECT id, is_active FROM "Unit" WHERE name = $1 LIMIT 2`,
+                  [unitName],
+                );
+                if (existingByName.rows.length > 1) {
+                  throw new Error(`Unit "${unitName}" conflicts with multiple existing Unit records; cannot auto-create.`);
+                }
+                const existingUnit = existingByName.rows[0];
+                if (!existingUnit) {
+                  throw new Error(`Unit "${unitName}" could not be created safely. Please retry.`);
+                }
+                if (!existingUnit.is_active) {
+                  throw new Error(`Unit "${unitName}" exists but is inactive; cannot auto-create or reactivate.`);
+                }
+
+                const activeAfterConflict = await client.query<{ id: string }>(
+                  `SELECT id FROM "Unit" WHERE (name = $1 OR symbol = $1) AND is_active = TRUE LIMIT 2`,
+                  [unitName],
+                );
+                if (activeAfterConflict.rows.length === 1) {
+                  unitId = activeAfterConflict.rows[0].id;
+                } else if (activeAfterConflict.rows.length > 1) {
+                  throw new Error(`Unit "${unitName}" is ambiguous; cannot auto-create.`);
+                } else {
+                  throw new Error(`Unit "${unitName}" could not be resolved safely after name conflict.`);
+                }
+              }
+            }
+          }
+
+          if (!unitId) {
             throw new Error("Row is missing required resolved fields (sku/name/unit).");
           }
 

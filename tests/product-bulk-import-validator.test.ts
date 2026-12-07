@@ -47,6 +47,14 @@ test("missing required fields are invalid (opening stock not required)", () => {
   assert.ok(!fields.includes("openingStock"));
 });
 
+test("unit longer than 50 characters is invalid", () => {
+  const result = validateProductBulkRows([
+    { rowNumber: 2, data: { sku: "S1", name: "A", unit: "x".repeat(51), purchasePrice: 1, sellingPrice: 2 } },
+  ]);
+  assert.equal(result.invalidRows, 1);
+  assert.ok(result.rows[0].errors.some((e) => e.field === "unit" && /50/.test(e.message)));
+});
+
 test("duplicate SKU in file is invalid", () => {
   const result = validateProductBulkRows([
     { rowNumber: 2, data: { sku: "DUP", name: "A", unit: "Pc", purchasePrice: 1, sellingPrice: 2 } },

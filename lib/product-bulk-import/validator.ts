@@ -131,6 +131,8 @@ export function validateProductBulkRows(
 
     if (!unit) {
       errors.push({ field: "unit", message: "Unit is required." });
+    } else if (unit.length > 50) {
+      errors.push({ field: "unit", message: "Unit must be 50 characters or fewer." });
     }
 
     const purchasePrice = numberValue(
