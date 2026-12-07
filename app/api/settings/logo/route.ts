@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { Pool } from "pg";
-import { getStore } from "@netlify/blobs";
 import crypto from "crypto";
 import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 import {
-  COMPANY_LOGO_STORE,
   LOGO_API_PREFIX,
   LOGO_EXTENSIONS,
   LOGO_MIME_BY_KIND,
@@ -12,11 +10,12 @@ import {
   logoKeyFromPath,
   type LogoImageKind,
 } from "@/lib/company-logo";
+import { putCompanyLogoBlob, deleteCompanyLogoBlob } from "@/lib/company-logo-store";
+import { auditEntityId, getOrCreateCompanySettingsRow, getCompanySettingsRowId } from "@/lib/company-settings-server";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2 MB
-const SINGLETON_ID = "default";
 
 function detectImageKind(buf: Buffer): LogoImageKind | null {
   // PNG: 89 50 4E 47 0D 0A 1A 0A
@@ -39,8 +38,8 @@ function detectImageKind(buf: Buffer): LogoImageKind | null {
 }
 
 async function getExistingLogoPath(): Promise<string | null> {
-  const r = await pool.query('SELECT logo_path FROM "CompanySettings" WHERE id = $1', [SINGLETON_ID]);
-  return r.rows[0]?.logo_path ?? null;
+  const r = await pool.query('SELECT logo_path FROM "CompanySettings" ORDER BY created_at ASC, id ASC LIMIT 1');
+  return (r.rows[0]?.logo_path as string | null | undefined) ?? null;
 }
 
 /** Best-effort removal of a previous logo blob. Never throws — orphans are logged, not fatal. */
@@ -48,7 +47,7 @@ async function deleteLogoBlob(logoPath: string | null): Promise<void> {
   const key = logoKeyFromPath(logoPath);
   if (!key) return;
   try {
-    await getStore(COMPANY_LOGO_STORE).delete(key);
+    await deleteCompanyLogoBlob(key);
   } catch (error) {
     console.error("Failed to delete company logo blob (orphan left in store):", error);
   }
@@ -110,20 +109,13 @@ export async function POST(request: Request) {
     const contentType = LOGO_MIME_BY_KIND[kind];
     const key = generateLogoKey(crypto.randomBytes(6).toString("hex"));
 
-    const store = getStore(COMPANY_LOGO_STORE);
     try {
-      await store.set(
-        key,
-        buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer,
-        {
-          metadata: {
-            contentType,
-            originalFileName: (file.name || "").slice(0, 255),
-            uploadedAt: new Date().toISOString(),
-            uploadedBy: auth.session.email ?? auth.actorUserId,
-          },
-        }
-      );
+      await putCompanyLogoBlob(key, buffer, {
+        contentType,
+        originalFileName: (file.name || "").slice(0, 255),
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: auth.session.email ?? auth.actorUserId,
+      });
     } catch (error) {
       console.error("Logo blob upload error:", error);
       return NextResponse.json({ error: "Failed to store logo image" }, { status: 502 });
@@ -134,13 +126,21 @@ export async function POST(request: Request) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      const settingsRow = await getOrCreateCompanySettingsRow(client);
+      const settingsId = String(settingsRow.id);
       await client.query(
-        'INSERT INTO "CompanySettings" (id, logo_path) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET logo_path = $2, updated_at = NOW()',
-        [SINGLETON_ID, newLogoPath]
+        'UPDATE "CompanySettings" SET logo_path = $1, updated_at = NOW() WHERE id = $2',
+        [newLogoPath, settingsId]
       );
       await client.query(
         `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        ["UPDATE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ field: "logo_path", previousLogoPath, newLogoPath })]
+        [
+          "UPDATE",
+          "CompanySettings",
+          auditEntityId("CompanySettings", settingsId),
+          auth.actorUserId,
+          JSON.stringify({ field: "logo_path", previousLogoPath, newLogoPath, settingsId }),
+        ]
       );
       await client.query("COMMIT");
     } catch (error) {
@@ -161,7 +161,7 @@ export async function POST(request: Request) {
       logoPath: newLogoPath,
       message: "Logo uploaded successfully",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Logo upload error:", error);
     return jsonError(error);
   }
@@ -176,14 +176,23 @@ export async function DELETE(request: Request) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(
-        'UPDATE "CompanySettings" SET logo_path = NULL, updated_at = NOW() WHERE id = $1',
-        [SINGLETON_ID]
-      );
-      await client.query(
-        `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        ["DELETE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ field: "logo_path", previousLogoPath })]
-      );
+      const settingsId = await getCompanySettingsRowId(client);
+      if (settingsId) {
+        await client.query(
+          'UPDATE "CompanySettings" SET logo_path = NULL, updated_at = NOW() WHERE id = $1',
+          [settingsId]
+        );
+        await client.query(
+          `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            "DELETE",
+            "CompanySettings",
+            auditEntityId("CompanySettings", settingsId),
+            auth.actorUserId,
+            JSON.stringify({ field: "logo_path", previousLogoPath, settingsId }),
+          ]
+        );
+      }
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
@@ -196,7 +205,7 @@ export async function DELETE(request: Request) {
     await deleteLogoBlob(previousLogoPath);
 
     return NextResponse.json({ success: true, message: "Logo removed" });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Logo delete error:", error);
     return jsonError(error);
   }

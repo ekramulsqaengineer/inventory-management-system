@@ -1,19 +1,18 @@
-import { getStore } from "@netlify/blobs";
 import { requireAuthAndPermission } from "@/lib/api-helpers";
 import {
-  COMPANY_LOGO_STORE,
   LOGO_KEY_PATTERN,
   LOGO_ALLOWED_MIME_TYPES,
 } from "@/lib/company-logo";
+import { getCompanyLogoBlob } from "@/lib/company-logo-store";
 
 const FALLBACK_CONTENT_TYPE = "application/octet-stream";
 
 /**
- * Authenticated retrieval of the company logo from Netlify Blobs.
+ * Authenticated retrieval of the company logo.
  *
  * - Requires a valid session (any authenticated role) — the proxy also gates this path.
  * - Extensionless keys only; the key pattern is validated before touching the store.
- * - Strong consistency so a freshly replaced logo is visible immediately.
+ * - Uses Netlify Blobs when configured; falls back to local persistent storage for local/dev.
  * - Content type comes from blob metadata, never from the request.
  */
 export async function GET(
@@ -30,10 +29,7 @@ export async function GET(
 
   let result: { data: ArrayBuffer; metadata: Record<string, unknown> } | null;
   try {
-    result = await getStore(COMPANY_LOGO_STORE).getWithMetadata(key, {
-      type: "arrayBuffer",
-      consistency: "strong",
-    });
+    result = (await getCompanyLogoBlob(key)) as { data: ArrayBuffer; metadata: Record<string, unknown> } | null;
   } catch (error) {
     console.error("Logo fetch error:", error);
     return Response.json({ error: "Failed to load logo" }, { status: 502 });

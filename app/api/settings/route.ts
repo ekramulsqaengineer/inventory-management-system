@@ -3,11 +3,11 @@ import { Pool } from "pg";
 import { CompanySettingsUpdateSchema } from "@/lib/validations";
 import { jsonError, requireAuthAndPermission } from "@/lib/api-helpers";
 import type { CompanySettingsData } from "@/lib/company-settings";
+import { auditEntityId, getOrCreateCompanySettingsRow } from "@/lib/company-settings-server";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-const SINGLETON_ID = "default";
-
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- DB row shape is mapped manually from SQL columns
 function rowToSettingsData(row: any): CompanySettingsData {
   return {
     companyName: row.company_name,
@@ -52,14 +52,9 @@ function rowToSettingsData(row: any): CompanySettingsData {
   };
 }
 
-async function ensureSingleton(): Promise<void> {
-  await pool.query('INSERT INTO "CompanySettings" (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [SINGLETON_ID]);
-}
-
 async function readSettings(): Promise<CompanySettingsData> {
-  await ensureSingleton();
-  const result = await pool.query('SELECT * FROM "CompanySettings" WHERE id = $1', [SINGLETON_ID]);
-  return rowToSettingsData(result.rows[0]);
+  const row = await getOrCreateCompanySettingsRow(pool);
+  return rowToSettingsData(row);
 }
 
 export async function GET(request: Request) {
@@ -69,7 +64,7 @@ export async function GET(request: Request) {
 
     const settings = await readSettings();
     return NextResponse.json({ success: true, settings });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Settings GET error:", error);
     return jsonError(error);
   }
@@ -93,6 +88,8 @@ export async function PUT(request: Request) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      const existing = await getOrCreateCompanySettingsRow(client);
+      const settingsId = String(existing.id);
       const update = await client.query(
         `UPDATE "CompanySettings" SET
            company_name = $1,
@@ -165,12 +162,21 @@ export async function PUT(request: Request) {
           data.footerLink ?? null,
           data.showLogoInFooter,
           data.showCopyright,
-          SINGLETON_ID,
+          settingsId,
         ]
       );
+      if (!update.rows[0]) {
+        throw new Error("Company settings record not found");
+      }
       await client.query(
         `INSERT INTO "AuditLog" (action, entity_type, entity_id, user_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        ["UPDATE", "CompanySettings", SINGLETON_ID, auth.actorUserId, JSON.stringify({ fieldsUpdated: Object.keys(data) })]
+        [
+          "UPDATE",
+          "CompanySettings",
+          auditEntityId("CompanySettings", settingsId),
+          auth.actorUserId,
+          JSON.stringify({ fieldsUpdated: Object.keys(data), settingsId }),
+        ]
       );
       await client.query("COMMIT");
       const settings = rowToSettingsData(update.rows[0]);
@@ -181,7 +187,7 @@ export async function PUT(request: Request) {
     } finally {
       client.release();
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Settings PUT error:", error);
     return jsonError(error);
   }

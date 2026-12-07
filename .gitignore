@@ -67,3 +67,6 @@ next-env.d.ts
 
 # Local Netlify folder
 .netlify
+
+# Local persistent data (company logo fallback store, etc.)
+/.data/
