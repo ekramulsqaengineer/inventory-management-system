@@ -22,6 +22,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search")?.trim() || undefined;
     const categoryId = searchParams.get("categoryId")?.trim() || undefined;
+    const brandId = searchParams.get("brandId")?.trim() || undefined;
     const warehouseId = searchParams.get("warehouseId")?.trim() || undefined;
     const lowStock = toBool(searchParams.get("lowStock"));
     const outOfStock = toBool(searchParams.get("outOfStock"));
@@ -33,6 +34,7 @@ export async function GET(request: Request) {
     const data = await reportService.getProductWiseStock({
       search,
       categoryId,
+      brandId,
       warehouseId,
       lowStock,
       outOfStock,

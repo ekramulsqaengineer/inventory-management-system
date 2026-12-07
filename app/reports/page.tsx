@@ -153,16 +153,19 @@ export default function ReportsPage() {
   const [psTotal, setPsTotal] = useState(0);
   const [psSearch, setPsSearch] = useState("");
   const [psCategoryId, setPsCategoryId] = useState("");
+  const [psBrandId, setPsBrandId] = useState("");
   const [psWarehouseId, setPsWarehouseId] = useState("");
   const [psLowStock, setPsLowStock] = useState(false);
   const [psOutOfStock, setPsOutOfStock] = useState(false);
   const [psSortBy, setPsSortBy] = useState<SortBy>("name");
   const [psSortDir, setPsSortDir] = useState<SortDir>("asc");
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; name: string }>>([]);
   const [psApplied, setPsApplied] = useState({
     search: "",
     categoryId: "",
+    brandId: "",
     warehouseId: "",
     lowStock: false,
     outOfStock: false,
@@ -198,15 +201,19 @@ export default function ReportsPage() {
 
   const loadFilterOptions = useCallback(async () => {
     try {
-      const [catRes, whRes] = await Promise.all([
+      const [catRes, brandRes, whRes] = await Promise.all([
         fetch("/api/categories", { cache: "no-store" }),
+        fetch("/api/brands", { cache: "no-store" }),
         fetch("/api/warehouses", { cache: "no-store" }),
       ]);
       const catJson = await catRes.json().catch(() => ({}));
+      const brandJson = await brandRes.json().catch(() => ({}));
       const whJson = await whRes.json().catch(() => ({}));
       const catList = Array.isArray(catJson?.categories) ? catJson.categories : Array.isArray(catJson) ? catJson : [];
+      const brandList = Array.isArray(brandJson?.brands) ? brandJson.brands : Array.isArray(brandJson) ? brandJson : [];
       const whList = Array.isArray(whJson?.warehouses) ? whJson.warehouses : Array.isArray(whJson) ? whJson : [];
       setCategories(catList);
+      setBrands(brandList);
       setWarehouses(whList);
     } catch {
       // Filters remain usable without options; user can still generate report.
@@ -221,6 +228,7 @@ export default function ReportsPage() {
       const params = new URLSearchParams();
       if (next.search.trim()) params.set("search", next.search.trim());
       if (next.categoryId) params.set("categoryId", next.categoryId);
+      if (next.brandId) params.set("brandId", next.brandId);
       if (next.warehouseId) params.set("warehouseId", next.warehouseId);
       if (next.lowStock) params.set("lowStock", "true");
       if (next.outOfStock) params.set("outOfStock", "true");
@@ -269,6 +277,7 @@ export default function ReportsPage() {
     void loadProductStock({
       search: psSearch,
       categoryId: psCategoryId,
+      brandId: psBrandId,
       warehouseId: psWarehouseId,
       lowStock: psLowStock,
       outOfStock: psOutOfStock,
@@ -501,7 +510,7 @@ export default function ReportsPage() {
             </div>
 
             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-3">
-              <div className="xl:col-span-2">
+              <div>
                 <label className="label" htmlFor="ps-search">Search</label>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
@@ -519,6 +528,13 @@ export default function ReportsPage() {
                 <select id="ps-category" className="input" value={psCategoryId} onChange={(e) => setPsCategoryId(e.target.value)}>
                   <option value="">All Categories</option>
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="ps-brand">Brand</label>
+                <select id="ps-brand" className="input" value={psBrandId} onChange={(e) => setPsBrandId(e.target.value)}>
+                  <option value="">All Brands</option>
+                  {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               </div>
               <div>

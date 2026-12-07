@@ -5642,6 +5642,7 @@ export const reportService = {
   async getProductWiseStock(filters?: {
     search?: string;
     categoryId?: string;
+    brandId?: string;
     warehouseId?: string;
     lowStock?: boolean;
     outOfStock?: boolean;
@@ -5679,6 +5680,10 @@ export const reportService = {
     if (filters?.categoryId) {
       params.push(filters.categoryId);
       where.push(`p.category_id = $${params.length}`);
+    }
+    if (filters?.brandId) {
+      params.push(filters.brandId);
+      where.push(`p.brand_id = $${params.length}`);
     }
     // Warehouse filter affects displayed warehouse rows; grand totals remain across all warehouses for the product.
 
