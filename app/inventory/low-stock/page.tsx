@@ -4,12 +4,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw, Search } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
+import PaginationBar from "@/components/crud/PaginationBar";
 
 type Pagination = { page: number; limit: number; total: number; totalPages: number };
 
 export default function LowStockPage() {
   const [items, setItems] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 50, total: 0, totalPages: 1 });
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -20,7 +22,7 @@ export default function LowStockPage() {
   const load = useCallback(async () => {
     setLoading(true); setError(null); setForbidden(false);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: "20" });
+      const qs = new URLSearchParams({ page: String(page), limit: String(pageSize) });
       if (query.trim()) qs.set("search", query.trim());
       const res = await fetch(`/api/inventory/low-stock?${qs.toString()}`, { cache: "no-store" });
       const json = await res.json().catch(() => ({}));
@@ -30,7 +32,7 @@ export default function LowStockPage() {
       if (json?.pagination) setPagination(json.pagination);
     } catch (e: any) { setError(e?.message || "Failed to load low stock alerts"); setItems([]); }
     finally { setLoading(false); }
-  }, [page, query]);
+  }, [page, pageSize, query]);
 
   useEffect(() => { void load(); }, [load]); // eslint-disable-line react-hooks/set-state-in-effect -- initial fetch triggers loading state
   const onSearch = (e: React.FormEvent) => { e.preventDefault(); setPage(1); setQuery(search); };
@@ -79,12 +81,19 @@ export default function LowStockPage() {
             </tbody>
           </table>
         </div>
-        <div className="flex items-center justify-between mt-4 text-sm text-gray-600">
-          <div>Page {pagination.page} of {pagination.totalPages} ({pagination.total} records)</div>
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-outline" disabled={loading || page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <button type="button" className="btn btn-outline" disabled={loading || page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
-          </div>
+        <div className="mt-4 pt-4 border-t border-gray-100">
+          <PaginationBar
+            page={pagination.page || page}
+            pageSize={pageSize}
+            total={pagination.total || 0}
+            onPageChange={setPage}
+            onPageSizeChange={(sz) => {
+              setPage(1);
+              setPageSize(sz);
+            }}
+            pageSizeOptions={[10, 20, 50, 100]}
+            disabled={loading}
+          />
         </div>
       </div>
     </AppShell>

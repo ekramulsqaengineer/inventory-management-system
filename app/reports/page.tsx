@@ -17,6 +17,7 @@ import {
   Search,
 } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
+import PaginationBar from "@/components/crud/PaginationBar";
 import { KPICard } from "@/components/dashboard/KPIComponents";
 import { formatCurrency } from "@/lib/format";
 
@@ -148,7 +149,7 @@ export default function ReportsPage() {
   const [psLoading, setPsLoading] = useState(false);
   const [psError, setPsError] = useState<string | null>(null);
   const [psPage, setPsPage] = useState(1);
-  const [psLimit] = useState(20);
+  const [psLimit, setPsLimit] = useState(50);
   const [psTotalPages, setPsTotalPages] = useState(1);
   const [psTotal, setPsTotal] = useState(0);
   const [psSearch, setPsSearch] = useState("");
@@ -220,8 +221,9 @@ export default function ReportsPage() {
     }
   }, []);
 
-  const loadProductStock = useCallback(async (opts?: Partial<typeof psApplied>) => {
+  const loadProductStock = useCallback(async (opts?: Partial<typeof psApplied> & { limit?: number }) => {
     const next = { ...psApplied, ...opts };
+    const limitToUse = (opts && "limit" in opts ? (opts as any).limit : undefined) ?? psLimit;
     setPsLoading(true);
     setPsError(null);
     try {
@@ -235,7 +237,7 @@ export default function ReportsPage() {
       params.set("sortBy", next.sortBy);
       params.set("sortDir", next.sortDir);
       params.set("page", String(next.page));
-      params.set("limit", String(psLimit));
+      params.set("limit", String(limitToUse));
 
       const res = await fetch(`/api/reports/product-stock?${params.toString()}`, { cache: "no-store" });
       const json: ProductStockResponse = await res.json().catch(() => ({}));
@@ -686,28 +688,19 @@ export default function ReportsPage() {
               </table>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4 text-sm text-gray-600">
-              <div>
-                Showing page {psPage} of {psTotalPages} ({psTotal.toLocaleString()} products)
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  disabled={psLoading || psPage <= 1}
-                  onClick={() => void loadProductStock({ ...psApplied, page: Math.max(1, psApplied.page - 1) })}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  disabled={psLoading || psPage >= psTotalPages}
-                  onClick={() => void loadProductStock({ ...psApplied, page: Math.min(psTotalPages, psApplied.page + 1) })}
-                >
-                  Next
-                </button>
-              </div>
+            <div className="mt-4 pt-4 border-t border-gray-100">
+              <PaginationBar
+                page={psPage}
+                pageSize={psLimit}
+                total={psTotal}
+                onPageChange={(p: number) => void loadProductStock({ ...psApplied, page: p })}
+                onPageSizeChange={(sz: number) => {
+                  setPsLimit(sz);
+                  void loadProductStock({ ...psApplied, page: 1, limit: sz });
+                }}
+                pageSizeOptions={[10, 20, 50, 100]}
+                disabled={psLoading}
+              />
             </div>
           </div>
 

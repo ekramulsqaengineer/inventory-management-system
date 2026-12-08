@@ -10,12 +10,12 @@ import {
   Edit,
   Trash2,
   AlertTriangle,
-  ChevronLeft,
   ChevronRight,
 } from "lucide-react";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
 import Toast, { ToastData } from "./Toast";
+import PaginationBar from "./PaginationBar";
 
 export interface CrudField {
   name: string;
@@ -129,7 +129,7 @@ export default function CrudPage({
   canDelete = true,
   canEditRow,
   canDeleteRow,
-  pageSize = 10,
+  pageSize = 50,
   addLabel = "Add New",
   headerActions,
   extraRowActions,
@@ -144,6 +144,7 @@ export default function CrudPage({
   const [query, setQuery] = useState("");
   const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
+  const [pageSizeState, setPageSizeState] = useState(pageSize);
   const [modal, setModal] = useState<null | "create" | "edit" | "view">(null);
   const [editingRow, setEditingRow] = useState<any>(null);
   const [form, setForm] = useState<Record<string, any>>({});
@@ -190,9 +191,9 @@ export default function CrudPage({
     return out;
   }, [rows, query, filterValues]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSizeState));
   const currentPage = Math.min(page, totalPages);
-  const pagedRows = filteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const pagedRows = filteredRows.slice((currentPage - 1) * pageSizeState, currentPage * pageSizeState);
 
   useEffect(() => {
     setPage(1);
@@ -491,34 +492,19 @@ export default function CrudPage({
 
         {/* Pagination */}
         {!loading && filteredRows.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-4 text-sm text-gray-600">
-            <p>
-              Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredRows.length)} of{" "}
-              {filteredRows.length} record{filteredRows.length === 1 ? "" : "s"}
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="btn btn-outline px-2 py-1"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <span>
-                Page {currentPage} of {totalPages}
-              </span>
-              <button
-                type="button"
-                className="btn btn-outline px-2 py-1"
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                aria-label="Next page"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+          <div className="mt-4 pt-4 border-t border-gray-100">
+            <PaginationBar
+              page={currentPage}
+              pageSize={pageSizeState}
+              total={filteredRows.length}
+              onPageChange={setPage}
+              onPageSizeChange={(sz) => {
+                setPage(1);
+                setPageSizeState(sz);
+              }}
+              pageSizeOptions={[10, 20, 50, 100]}
+              disabled={loading}
+            />
           </div>
         )}
       </div>

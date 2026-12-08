@@ -4,13 +4,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw, Search } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
+import PaginationBar from "@/components/crud/PaginationBar";
 
 type Pagination = { page: number; limit: number; total: number; totalPages: number };
 function fmtDate(v: any) { if (!v) return "—"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(); }
 
 export default function StockLedgerPage() {
   const [items, setItems] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 50, total: 0, totalPages: 1 });
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -24,7 +26,7 @@ export default function StockLedgerPage() {
   const load = useCallback(async () => {
     setLoading(true); setError(null); setForbidden(false);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: "20" });
+      const qs = new URLSearchParams({ page: String(page), limit: String(pageSize) });
       if (applied.search.trim()) qs.set("search", applied.search.trim());
       if (applied.transactionType.trim()) qs.set("transactionType", applied.transactionType.trim());
       if (applied.dateFrom) qs.set("dateFrom", applied.dateFrom);
@@ -37,7 +39,7 @@ export default function StockLedgerPage() {
       if (json?.pagination) setPagination(json.pagination);
     } catch (e: any) { setError(e?.message || "Failed to load stock ledger"); setItems([]); }
     finally { setLoading(false); }
-  }, [page, applied]);
+  }, [page, pageSize, applied]);
 
   useEffect(() => { void load(); }, [load]); // eslint-disable-line react-hooks/set-state-in-effect -- initial fetch triggers loading state
 
@@ -97,12 +99,19 @@ export default function StockLedgerPage() {
             </tbody>
           </table>
         </div>
-        <div className="flex items-center justify-between mt-4 text-sm text-gray-600">
-          <div>Page {pagination.page} of {pagination.totalPages} ({pagination.total} records)</div>
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-outline" disabled={loading || page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <button type="button" className="btn btn-outline" disabled={loading || page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
-          </div>
+        <div className="mt-4 pt-4 border-t border-gray-100">
+          <PaginationBar
+            page={pagination.page || page}
+            pageSize={pageSize}
+            total={pagination.total || 0}
+            onPageChange={setPage}
+            onPageSizeChange={(sz) => {
+              setPage(1);
+              setPageSize(sz);
+            }}
+            pageSizeOptions={[10, 20, 50, 100]}
+            disabled={loading}
+          />
         </div>
       </div>
     </AppShell>

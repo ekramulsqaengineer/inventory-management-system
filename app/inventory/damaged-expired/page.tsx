@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw, Search } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
+import PaginationBar from "@/components/crud/PaginationBar";
 
 type Pagination = { page: number; limit: number; total: number; totalPages: number };
 function fmtDate(v: any) { if (!v) return "—"; const d = new Date(v); return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(); }
@@ -11,7 +12,8 @@ function fmtDate(v: any) { if (!v) return "—"; const d = new Date(v); return N
 export default function DamagedExpiredPage() {
   const [summary, setSummary] = useState<any>(null);
   const [items, setItems] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 50, total: 0, totalPages: 1 });
+  const [pageSize, setPageSize] = useState(50);
   const [batchItems, setBatchItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +28,7 @@ export default function DamagedExpiredPage() {
   const load = useCallback(async () => {
     setLoading(true); setError(null); setForbidden(false);
     try {
-      const qs = new URLSearchParams({ page: String(page), limit: "20", type });
+      const qs = new URLSearchParams({ page: String(page), limit: String(pageSize), type });
       if (query.trim()) qs.set("search", query.trim());
       const batchQs = batchStatus ? `?status=${encodeURIComponent(batchStatus)}` : "";
       const [stockRes, batchRes] = await Promise.all([
@@ -47,7 +49,7 @@ export default function DamagedExpiredPage() {
       setError(e?.message || "Failed to load damaged/expired data");
       setSummary(null); setItems([]); setBatchItems([]);
     } finally { setLoading(false); }
-  }, [page, query, type, batchStatus]);
+  }, [page, pageSize, query, type, batchStatus]);
 
   useEffect(() => { void load(); }, [load]); // eslint-disable-line react-hooks/set-state-in-effect -- initial fetch triggers loading state
   const onSearch = (e: React.FormEvent) => { e.preventDefault(); setPage(1); setQuery(search); };
@@ -105,12 +107,19 @@ export default function DamagedExpiredPage() {
             </tbody>
           </table>
         </div>
-        <div className="flex items-center justify-between mt-4 text-sm text-gray-600">
-          <div>Page {pagination.page} of {pagination.totalPages} ({pagination.total} records)</div>
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-outline" disabled={loading || page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <button type="button" className="btn btn-outline" disabled={loading || page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>Next</button>
-          </div>
+        <div className="mt-4 pt-4 border-t border-gray-100">
+          <PaginationBar
+            page={pagination.page || page}
+            pageSize={pageSize}
+            total={pagination.total || 0}
+            onPageChange={setPage}
+            onPageSizeChange={(sz) => {
+              setPage(1);
+              setPageSize(sz);
+            }}
+            pageSizeOptions={[10, 20, 50, 100]}
+            disabled={loading}
+          />
         </div>
       </div>
 

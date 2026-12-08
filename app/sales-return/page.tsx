@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Search, RefreshCw, Plus, Trash2, AlertTriangle, ChevronLeft, ChevronRight, X, CheckCircle2, Send, Ban,
+  Search, RefreshCw, Plus, Trash2, AlertTriangle, X, CheckCircle2, Send, Ban,
 } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
 import Modal from "@/components/crud/Modal";
@@ -11,6 +11,7 @@ import ConfirmDialog from "@/components/crud/ConfirmDialog";
 import Toast, { ToastData } from "@/components/crud/Toast";
 import { StatusPill } from "@/components/layout/ListPage";
 import { formatCurrency } from "@/lib/format";
+import PaginationBar from "@/components/crud/PaginationBar";
 
 const RETURN_STATUSES = ["Draft", "Approved", "Posted", "Cancelled"] as const;
 const ITEM_CONDITIONS = [
@@ -41,7 +42,7 @@ export default function SalesReturnPage() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 10;
+  const [pageSize, setPageSize] = useState(50);
 
   const [customers, setCustomers] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
@@ -109,9 +110,9 @@ export default function SalesReturnPage() {
     return out;
   }, [returns, query, statusFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   useEffect(() => {
     setPage(1);
@@ -375,17 +376,19 @@ export default function SalesReturnPage() {
           </table>
         </div>
         {!loading && filtered.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-4 text-sm text-gray-600">
-            <p>Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of {filtered.length}</p>
-            <div className="flex items-center gap-2">
-              <button type="button" className="btn btn-outline px-2 py-1" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={currentPage === 1} aria-label="Previous page">
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <span>Page {currentPage} of {totalPages}</span>
-              <button type="button" className="btn btn-outline px-2 py-1" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} aria-label="Next page">
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+          <div className="mt-4 pt-4 border-t border-gray-100">
+            <PaginationBar
+              page={currentPage}
+              pageSize={pageSize}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPageSizeChange={(sz) => {
+                setPage(1);
+                setPageSize(sz);
+              }}
+              pageSizeOptions={[10, 20, 50, 100]}
+              disabled={loading}
+            />
           </div>
         )}
       </div>
