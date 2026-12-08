@@ -83,9 +83,9 @@ export default function LowStockPage() {
         </div>
         <div className="mt-4 pt-4 border-t border-gray-100">
           <PaginationBar
-            page={pagination.page || page}
+            page={pagination.page}
             pageSize={pageSize}
-            total={pagination.total || 0}
+            total={pagination.total}
             onPageChange={setPage}
             onPageSizeChange={(sz) => {
               setPage(1);
