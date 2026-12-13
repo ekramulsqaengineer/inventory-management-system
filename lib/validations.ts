@@ -297,6 +297,26 @@ export const StockAdjustmentFormSchema = z.object({
 
 export type StockAdjustmentFormValues = z.infer<typeof StockAdjustmentFormSchema>;
 
+// ============ OPENING STOCK VALIDATION (Phase 1D UI/Service contract) ============
+
+export const OpeningStockItemSchema = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().positive("Quantity must be greater than 0"),
+  unitCost: z.number().min(0, "Unit cost must be >= 0"),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const OpeningStockFormSchema = z.object({
+  warehouseId: z.string().uuid(),
+  openingDate: z.coerce.date().optional(),
+  source: z.enum(["MANUAL", "IMPORT"]).default("MANUAL"),
+  notes: z.string().max(1000).nullable().optional(),
+  items: z.array(OpeningStockItemSchema).min(1, "At least one item is required"),
+});
+
+export type OpeningStockFormValues = z.infer<typeof OpeningStockFormSchema>;
+export type OpeningStockItemInput = z.infer<typeof OpeningStockItemSchema>;
+
 // ============ PASSWORD CHANGE VALIDATION ============
 
 export const ChangePasswordSchema = z.object({

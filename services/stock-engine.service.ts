@@ -42,6 +42,11 @@ export interface StockMovementRecordInput {
   referenceId?: string | null;
   referenceType?: string | null;
   userId: string;
+  /**
+   * A7.1 (governed): pair version for (product_id,warehouse_id) obtained via acquireGovernedStockPairLocks in the same tx.
+   * Optional for now; legacy callers may omit. When set, must be stamped on StockMovement.pair_version.
+   */
+  pairVersion?: number | bigint | null;
 }
 
 export interface ApplyStockMutationResult {
@@ -49,6 +54,43 @@ export interface ApplyStockMutationResult {
   after: StockBalanceSnapshot;
   movementInserted: boolean;
   movementId?: string;
+}
+
+/** Affected (product_id, warehouse_id) pair for A7 governance. */
+export type StockPair = { productId: string; warehouseId: string };
+
+/** Canonical A7 pair key string (not SQL). */
+export function stockPairKey(pair: StockPair): string {
+  return `${pair.productId}\0${pair.warehouseId}`;
+}
+
+/**
+ * Normalize, deduplicate, and sort by (product_id ASC, warehouse_id ASC).
+ * Rejects empty/invalid IDs. Does not touch the database.
+ */
+export function normalizeAndSortStockPairs(pairs: StockPair[]): StockPair[] {
+  const seen = new Set<string>();
+  const out: StockPair[] = [];
+  for (const p of pairs) {
+    if (!p || typeof p.productId !== "string" || typeof p.warehouseId !== "string") {
+      throw new StockEngineError("Each stock pair must include productId and warehouseId strings.", "INVALID_STOCK_PAIR");
+    }
+    const productId = p.productId.trim();
+    const warehouseId = p.warehouseId.trim();
+    if (!productId || !warehouseId) {
+      throw new StockEngineError("Stock pair productId and warehouseId must be non-empty.", "INVALID_STOCK_PAIR");
+    }
+    const k = `${productId}\0${warehouseId}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ productId, warehouseId });
+  }
+  out.sort((a, b) => {
+    const c = a.productId.localeCompare(b.productId);
+    if (c !== 0) return c;
+    return a.warehouseId.localeCompare(b.warehouseId);
+  });
+  return out;
 }
 
 export interface PhysicalStockDeltaInput {
@@ -268,10 +310,27 @@ async function insertMovement(
     throw new StockEngineError("Movement quantity cannot be negative.", "INVALID_STOCK_MOVEMENT", { quantity: qty });
   }
 
+  const pv = movement.pairVersion;
+  const hasPairVersion =
+    pv !== undefined && pv !== null && !(typeof pv === "number" && Number.isNaN(pv));
+  let pairVersionParam: number | string | null = null;
+  if (hasPairVersion) {
+    if (typeof pv === "bigint") {
+      pairVersionParam = pv.toString();
+    } else if (typeof pv === "number") {
+      if (!Number.isInteger(pv) || pv < 0) {
+        throw new StockEngineError("pairVersion must be a non-negative integer.", "INVALID_PAIR_VERSION", { pv });
+      }
+      pairVersionParam = pv;
+    } else {
+      throw new StockEngineError("pairVersion must be a number or bigint.", "INVALID_PAIR_VERSION", { pv });
+    }
+  }
+
   const result = await client.query(
     `INSERT INTO "StockMovement"
-       (product_id, warehouse_id, transaction_type, quantity, previous_stock, new_stock, reference_id, reference_type, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       (product_id, warehouse_id, transaction_type, quantity, previous_stock, new_stock, reference_id, reference_type, user_id, pair_version)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id`,
     [
       snapshot.productId,
@@ -283,6 +342,7 @@ async function insertMovement(
       movement.referenceId ?? null,
       movement.referenceType ?? null,
       movement.userId,
+      pairVersionParam,
     ]
   );
   const movementId = result.rows[0]?.id;
@@ -472,4 +532,221 @@ export async function getValidatedStockBalance(
   productId: string
 ): Promise<StockBalanceSnapshot> {
   return lockStockBalance(client, warehouseId, productId);
+}
+
+/**
+ * A7.1 — governed StockPairLock primitive (transaction-scoped).
+ *
+ * IMPORTANT (unresolved policy): global domain-row lock order relative to StockPairLock and StockBalance is
+ * NOT USER-APPROVED. Do not wire this into business workflows that could deadlock until that order is approved.
+ * ENGINEERING DEFAULT (NOT USER-APPROVED): callers should acquire this AFTER collecting/deduping/sorting all pairs
+ * and BEFORE mutating StockBalance in governed paths; callers may also follow existing per-workflow ordering carefully.
+ */
+
+export type AcquireGovernedStockPairLocksResult = {
+  /** All pairs in the established canonical set for this context (product_id asc, warehouse_id asc), deduped. */
+  pairs: StockPair[];
+  /** pair_version for each pair in the established set (after first acquisition). */
+  versionsByKey: Map<string, number>;
+  /**
+   * Entries for the pairs requested in THIS call, in canonical order of those requested pairs (subset of established set).
+   */
+  entries: Array<{ pair: StockPair; pairVersion: number }>;
+};
+
+function readPairVersionSafe(raw: unknown, pair: StockPair): number {
+  if (typeof raw === "bigint") {
+    if (raw < BigInt(0)) {
+      throw new StockEngineError("pair_version cannot be negative.", "INVALID_PAIR_VERSION", { raw, pair });
+    }
+    const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+    if (raw > maxSafe) {
+      throw new StockEngineError(
+        "pair_version exceeds Number.MAX_SAFE_INTEGER; cannot represent losslessly in current JS/TS handling. Use a lossless BigInt API path before exceeding safe integer.",
+        "PAIR_VERSION_EXCEEDS_SAFE_INTEGER",
+        { raw: raw.toString(), pair }
+      );
+    }
+    return Number(raw);
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+    throw new StockEngineError("Invalid pair_version in StockPairLock.", "INVALID_PAIR_VERSION", { raw, pair });
+  }
+  if (n > Number.MAX_SAFE_INTEGER) {
+    throw new StockEngineError(
+      "pair_version exceeds Number.MAX_SAFE_INTEGER; cannot represent losslessly in current JS/TS handling.",
+      "PAIR_VERSION_EXCEEDS_SAFE_INTEGER",
+      { raw, pair }
+    );
+  }
+  return n;
+}
+
+/**
+ * A7.1 transaction-scoped governed pair-lock context (conservative contract).
+ *
+ * Lifecycle (caller responsibility — this API does not detect transaction boundaries):
+ * - Create **one** context per actual logical database transaction (after BEGIN, using the transaction client).
+ * - Use that same context for all governed pair-lock acquisitions in that transaction.
+ * - **Discard** the context after COMMIT or after ROLLBACK. Do not reuse it for another transaction.
+ * - Do **not** create a second context for the same transaction.
+ *
+ * Contract:
+ * - The **first** `acquire(pairs)` call establishes the **complete canonical pair set** for this context/transaction:
+ *   normalize + dedupe the requested set, sort ascending by `(product_id, warehouse_id)`, lock those rows in that
+ *   order, increment each **once** in this transaction, cache results. After this, **no additional DB locks/increments**
+ *   are performed by this context.
+ * - Subsequent `acquire(...)` calls may request only **subsets** of the established set (any order of those pairs in
+ *   the input is fine; results returned in canonical order of the requested subset). Repeated/subset requests return
+ *   cached versions with **no** DB work and **no** increment.
+ * - If any requested pair is **not** in the established set, `acquire` throws `StockEngineError` with code
+ *   `PAIR_SET_LOCKED` (late additions rejected). Empty input after normalization is allowed and returns an empty result
+ *   for that call (does not change the established set).
+ * - Do **not** key global state by a pooled `PoolClient` alone; the context instance is the boundary. Never use a
+ *   separate DB connection.
+ *
+ * Lock-order note: establishing the full set on the first call is a conservative engineering choice to avoid undefined
+ * incremental lock ordering across workflows; this is **not** USER-APPROVED as a global domain-row lock order policy.
+ */
+export type GovernedStockPairLockContext = {
+  readonly client: PoolClient;
+  /** True after the first successful `acquire` that established the set (even if the established set is empty). */
+  readonly isEstablished: boolean;
+  /**
+   * First call: establish full canonical set (may be empty if normalized input is empty) by locking/incrementing once.
+   * Later calls: only subsets of established set allowed; returns cached versions (no increment). Throws `PAIR_SET_LOCKED`
+   * if any pair not in the established set.
+   */
+  acquire(pairsInput: StockPair[]): Promise<AcquireGovernedStockPairLocksResult>;
+  /** Get a cached version if this pair is in the established set; undefined otherwise. */
+  get(pair: StockPair): number | undefined;
+  /** All established pairs in canonical order with versions (snapshot). Empty before first acquire. */
+  getAll(): AcquireGovernedStockPairLocksResult;
+};
+
+export function createGovernedStockPairLockContext(client: PoolClient): GovernedStockPairLockContext {
+  const cache = new Map<string, number>();
+  const pairByKey = new Map<string, StockPair>();
+  let established = false;
+
+  function get(pair: StockPair): number | undefined {
+    const k = stockPairKey(pair);
+    return cache.get(k);
+  }
+
+  function getAll(): AcquireGovernedStockPairLocksResult {
+    const entries: Array<{ pair: StockPair; pairVersion: number }> = [];
+    for (const [k, v] of cache.entries()) {
+      const p = pairByKey.get(k);
+      if (p) entries.push({ pair: p, pairVersion: v });
+    }
+    entries.sort((a, b) => {
+      const c = a.pair.productId.localeCompare(b.pair.productId);
+      if (c !== 0) return c;
+      return a.pair.warehouseId.localeCompare(b.pair.warehouseId);
+    });
+    return {
+      pairs: entries.map((e) => e.pair),
+      versionsByKey: new Map(entries.map((e) => [stockPairKey(e.pair), e.pairVersion])),
+      entries,
+    };
+  }
+
+  async function acquire(pairsInput: StockPair[]): Promise<AcquireGovernedStockPairLocksResult> {
+    const requested = normalizeAndSortStockPairs(pairsInput);
+
+    if (!established) {
+      for (const pair of requested) {
+        await client.query(
+          `INSERT INTO "StockPairLock" (product_id, warehouse_id, pair_version)
+           VALUES ($1, $2, 0)
+           ON CONFLICT (product_id, warehouse_id) DO NOTHING`,
+          [pair.productId, pair.warehouseId]
+        );
+        const locked = await client.query(
+          `SELECT pair_version
+           FROM "StockPairLock"
+           WHERE product_id = $1 AND warehouse_id = $2
+           FOR UPDATE`,
+          [pair.productId, pair.warehouseId]
+        );
+        if (locked.rows.length === 0) {
+          throw new StockEngineError(
+            "Failed to lock StockPairLock row after upsert.",
+            "STOCK_PAIR_LOCK_MISSING",
+            pair
+          );
+        }
+        const raw = locked.rows[0].pair_version;
+        const current = readPairVersionSafe(raw, pair);
+        const next = current + 1;
+        await client.query(
+          `UPDATE "StockPairLock"
+           SET pair_version = $3, updated_at = NOW()
+           WHERE product_id = $1 AND warehouse_id = $2`,
+          [pair.productId, pair.warehouseId, next]
+        );
+        const k = stockPairKey(pair);
+        cache.set(k, next);
+        pairByKey.set(k, pair);
+      }
+      established = true;
+    } else {
+      const unknown: StockPair[] = [];
+      for (const p of requested) {
+        if (!cache.has(stockPairKey(p))) unknown.push(p);
+      }
+      if (unknown.length > 0) {
+        throw new StockEngineError(
+          "Late pair acquisition is not allowed: one or more pairs were not in the established set for this transaction context (acquire the full canonical set on the first call).",
+          "PAIR_SET_LOCKED",
+          { unknown }
+        );
+      }
+    }
+
+    const entries: Array<{ pair: StockPair; pairVersion: number }> = [];
+    for (const p of requested) {
+      const k = stockPairKey(p);
+      const v = cache.get(k);
+      if (v === undefined) {
+        throw new StockEngineError("Internal error: missing cached pair version.", "INTERNAL_PAIR_CACHE_MISS", p);
+      }
+      entries.push({ pair: p, pairVersion: v });
+    }
+    const pairsSorted = Array.from(pairByKey.values()).sort((a, b) => {
+      const c = a.productId.localeCompare(b.productId);
+      if (c !== 0) return c;
+      return a.warehouseId.localeCompare(b.warehouseId);
+    });
+    return {
+      pairs: pairsSorted,
+      versionsByKey: new Map(pairsSorted.map((p) => [stockPairKey(p), cache.get(stockPairKey(p))!])),
+      entries,
+    };
+  }
+
+  return {
+    client,
+    get isEstablished() {
+      return established;
+    },
+    acquire,
+    get,
+    getAll,
+  };
+}
+
+/**
+ * Convenience (one-shot): creates a context, acquires the given set (establishes it), returns result.
+ * Callers that need idempotent late subset checks or multi-step logic in one tx should use
+ * `createGovernedStockPairLockContext(client)` explicitly and discard it after COMMIT/ROLLBACK.
+ */
+export async function acquireGovernedStockPairLocks(
+  client: PoolClient,
+  pairsInput: StockPair[]
+): Promise<AcquireGovernedStockPairLocksResult> {
+  const ctx = createGovernedStockPairLockContext(client);
+  return ctx.acquire(pairsInput);
 }

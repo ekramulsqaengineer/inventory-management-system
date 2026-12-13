@@ -27,6 +27,7 @@ import {
   PackageX,
   ShieldAlert,
   LayoutList,
+  PackagePlus,
 } from "lucide-react";
 
 export interface SidebarMenuItem {
@@ -63,6 +64,7 @@ export const sidebarMenuItems: SidebarMenuItem[] = [
     children: [
       { label: "Inventory Overview", href: "/inventory", icon: LayoutList, anyOfPermissions: ["INVENTORY_VIEW", "REPORT_VIEW"] },
       { label: "Stock Overview", href: "/inventory/stock-overview", icon: Boxes, requiredPermission: "INVENTORY_VIEW" },
+      { label: "Opening Stock", href: "/opening-stock", icon: PackagePlus },
       { label: "Stock Ledger", href: "/inventory/stock-ledger", icon: History, anyOfPermissions: ["INVENTORY_VIEW", "REPORT_VIEW"] },
       { label: "Low Stock Alerts", href: "/inventory/low-stock", icon: AlertTriangle, anyOfPermissions: ["INVENTORY_VIEW", "REPORT_VIEW"] },
       { label: "Out of Stock", href: "/inventory/out-of-stock", icon: PackageX, anyOfPermissions: ["INVENTORY_VIEW", "REPORT_VIEW"] },
