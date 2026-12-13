@@ -160,7 +160,7 @@ function MenuEntry({ item, pathname, expanded, onToggle, onNavigate, depth = 0 }
         <ul
           id={panelId}
           className={`overflow-hidden transition-all duration-200 ${
-            isOpen ? "max-h-96 opacity-100 mt-1" : "max-h-0 opacity-0"
+            isOpen ? "max-h-[1000px] opacity-100 mt-1" : "max-h-0 opacity-0"
           }`}
         >
           {item.children.map((child) => (
