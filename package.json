@@ -1,5 +1,5 @@
 {
-  "name": "temp",
+  "name": "inventory-management-system",
   "version": "0.1.0",
   "private": true,
   "engines": {
@@ -7,7 +7,12 @@
   },
   "scripts": {
     "dev": "node scripts/dev-local.cjs",
+    "with-local-env": "node scripts/with-local-env.cjs --",
     "build": "next build",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "db:seed": "node prisma/seed.js",
     "start": "next start",
     "lint": "eslint",
@@ -30,6 +35,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "1.21.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
@@ -42,6 +48,7 @@
     "prettier-plugin-sql": "^0.20.0",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.15",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "4.173.1"
   }
 }
