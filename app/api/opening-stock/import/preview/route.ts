@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuthAndPermission, jsonError } from "@/lib/api-helpers";
 import { parseOpeningStockCsv } from "@/lib/opening-stock-import";
-import { Pool } from "pg";
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+import { query } from "@/lib/db";
 
 export async function POST(request: Request) {
   try {
@@ -23,7 +21,7 @@ export async function POST(request: Request) {
     const parsed = parseOpeningStockCsv(text);
 
     // Read-only validation: resolve warehouse and product SKUs.
-    const wh = await pool.query('SELECT id, name, code FROM "Warehouse" WHERE id = $1', [warehouseId]);
+    const wh = await query('SELECT id, name, code FROM "Warehouse" WHERE id = $1', [warehouseId]);
     if (wh.rows.length === 0) {
       return NextResponse.json({ error: "Selected warehouse does not exist" }, { status: 400 });
     }
@@ -43,7 +41,7 @@ export async function POST(request: Request) {
     const seenProductIds = new Set<string>();
     for (const row of parsed.rows) {
       const errors: string[] = [];
-      const p = await pool.query('SELECT id, name, sku FROM "Product" WHERE LOWER(sku) = LOWER($1) LIMIT 1', [row.productSku]);
+      const p = await query('SELECT id, name, sku FROM "Product" WHERE LOWER(sku) = LOWER($1) LIMIT 1', [row.productSku]);
       const productId = p.rows[0]?.id ? String(p.rows[0].id) : null;
       const productName = p.rows[0]?.name ? String(p.rows[0].name) : null;
       if (!productId) errors.push(`Product SKU not found: ${row.productSku}`);

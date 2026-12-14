@@ -2,9 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuthAndPermission, jsonError } from "@/lib/api-helpers";
 import { parseOpeningStockCsv } from "@/lib/opening-stock-import";
 import { openingStockService } from "@/services/opening-stock.service";
-import { Pool } from "pg";
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+import { query } from "@/lib/db";
 
 export async function POST(request: Request) {
   try {
@@ -38,7 +36,7 @@ export async function POST(request: Request) {
     }
 
     // Server-side revalidation: resolve warehouse and products (no client-trusted IDs/quantities).
-    const wh = await pool.query('SELECT id FROM "Warehouse" WHERE id = $1', [warehouseId]);
+    const wh = await query('SELECT id FROM "Warehouse" WHERE id = $1', [warehouseId]);
     if (wh.rows.length === 0) {
       return NextResponse.json({ error: "Selected warehouse does not exist" }, { status: 400 });
     }
@@ -48,7 +46,7 @@ export async function POST(request: Request) {
     const errors: Array<{ rowNumber: number; errors: string[] }> = [];
     for (const row of parsed.rows) {
       const rowErrors: string[] = [];
-      const p = await pool.query('SELECT id FROM "Product" WHERE LOWER(sku) = LOWER($1) LIMIT 1', [row.productSku]);
+      const p = await query('SELECT id FROM "Product" WHERE LOWER(sku) = LOWER($1) LIMIT 1', [row.productSku]);
       const productId = p.rows[0]?.id ? String(p.rows[0].id) : null;
       if (!productId) rowErrors.push(`Product SKU not found: ${row.productSku}`);
       if (productId && seenProductIds.has(productId)) rowErrors.push(`Duplicate product in import (same warehouse pair): ${row.productSku}`);

@@ -16,5 +16,11 @@
       "binding": "WORKER_SELF_REFERENCE",
       "service": "inventory-management-system"
     }
+  ],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "674c55f82ff44081b62f8150d0a5ebeb"
+    }
   ]
 }
