@@ -128,6 +128,7 @@ model User {
   auditLogs                  AuditLog[]
   permissionOverrides        UserPermissionOverride[] @relation("UserPermissionOverrides")
   createdPermissionOverrides UserPermissionOverride[] @relation("UserPermissionOverrideCreatedBy")
+  openingStockEntriesCreated OpeningStockEntry[]      @relation("OpeningStockCreatedBy")
 }
 
 // Role model
@@ -312,6 +313,7 @@ model Warehouse {
   stockMovements            StockMovement[]
   stockTransfersSent        StockTransfer[]   // Sent from this warehouse
   stockTransfersReceived    StockTransfer[]   // Received at this warehouse
+  openingStockEntries        OpeningStockEntry[]
 }
 
 // WarehouseLocation model (rack/shelf/bin within warehouse)
@@ -574,9 +576,77 @@ model Product {
   stockBalance              StockBalance
   stockMovements            StockMovement[]
   purchaseItems             PurchaseItem[]
+  openingStockItems          OpeningStockEntryItem[]
   // Computed relations (not mapped to DB directly, used for queries)
   // Note: We use separate relations for different contexts
 }
+// ============ OPENING STOCK (Phase 1) ============
+// Schema parity for Opening Stock Entry. Migration: 20261208_p1d_opening_stock_entry.sql
+// Follow-up additive columns: 20261215_opening_stock_import_metadata_columns.sql
+enum OpeningStockEntryStatus {
+  Draft
+  Confirmed
+  Cancelled
+
+  @@map("opening_stock_entry_status_enum")
+}
+
+enum OpeningStockSource {
+  MANUAL
+  IMPORT
+
+  @@map("opening_stock_source_enum")
+}
+
+model OpeningStockEntry {
+  id                        String                  @id @default(uuid())
+  entryNumber               String                  @unique @map("entry_number")
+  warehouseId               String                  @map("warehouse_id")
+  status                    OpeningStockEntryStatus @default(Draft)
+  openingDate               DateTime                @default(now()) @map("opening_date")
+  importOpeningDateExplicit Boolean?                @map("import_opening_date_explicit")
+  importIdempotencyKeyHash  String?                 @map("import_idempotency_key_hash")
+  importPayloadHash         String?                 @map("import_payload_hash")
+  importPayloadHashVersion  Int?                    @map("import_payload_hash_version") @db.SmallInt
+  source                    OpeningStockSource      @default(MANUAL)
+  notes                     String?
+  createdBy                 String                  @map("created_by")
+  confirmedBy               String?                 @map("confirmed_by")
+  confirmedAt               DateTime?               @map("confirmed_at")
+  cancelledBy               String?                 @map("cancelled_by")
+  cancelledAt               DateTime?               @map("cancelled_at")
+  createdAt                 DateTime                @default(now()) @map("created_at")
+  updatedAt                 DateTime                @default(now()) @updatedAt @map("updated_at")
+
+  warehouse Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  creator   User                  @relation("OpeningStockCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  items     OpeningStockEntryItem[]
+
+  @@index([warehouseId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("OpeningStockEntry")
+}
+
+model OpeningStockEntryItem {
+  id        String   @id @default(uuid())
+  entryId   String   @map("entry_id")
+  productId String   @map("product_id")
+  quantity  Float
+  unitCost  Float    @map("unit_cost")
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  entry   OpeningStockEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  product Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([entryId, productId])
+  @@index([entryId])
+  @@index([productId])
+  @@map("OpeningStockEntryItem")
+}
+
 // ============ COMPANY SETTINGS (SINGLETON) ============
 // Application-wide company profile & branding configuration.
 // The app only ever reads/writes the single row with id = "default".
